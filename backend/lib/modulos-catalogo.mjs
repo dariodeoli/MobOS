@@ -33,7 +33,7 @@ function modulo(def) {
 
 export const MODULE_CATALOG = Object.freeze([
   // ---- Núcleo ----
-  modulo({ id: 'agenda', name: 'Agenda', description: 'Turnos y tareas del equipo.', category: 'Operación', icon: 'calendar', kind: 'core', nucleo: true, tier: 'included', preview: 'Agenda de ejemplo', demo: 'Vista previa sin guardar turnos.' }),
+  modulo({ id: 'agenda', name: 'Agenda', description: 'Asistencia del equipo: entrada y salida con foto, horarios y tareas.', category: 'Operación', icon: 'calendar', kind: 'core', nucleo: true, tier: 'included', navIds: ['jornada', 'asistencia'], preview: 'Asistencia de ejemplo', demo: 'Vista previa sin guardar marcas.' }),
   modulo({ id: 'clientes', name: 'Clientes', description: 'Contactos, historial y seguimiento.', category: 'Clientes', icon: 'users', kind: 'core', nucleo: true, tier: 'included', navIds: ['clientes'], preview: 'Clientes de ejemplo', demo: 'Vista previa con datos ficticios.' }),
   modulo({ id: 'equipo', name: 'Equipo', description: 'Accesos y tareas para las personas de la empresa.', category: 'Configuración', icon: 'users', kind: 'core', nucleo: true, tier: 'included', navIds: ['equipo'], preview: 'Equipo de ejemplo', demo: 'Vista previa sin modificar permisos.' }),
   modulo({ id: 'ventas', name: 'Ventas y pedidos', description: 'Punto de venta, pedidos y cotizaciones.', category: 'Ventas', icon: 'receipt', kind: 'core', nucleo: true, tier: 'included', dependencies: ['clientes'], navIds: ['cargar', 'pedidos', 'cotizaciones', 'autorizaciones'], preview: 'Venta de ejemplo', demo: 'Vista previa sin registrar ventas.', capabilities: ['POS', 'Pedidos y cotizaciones'] }),

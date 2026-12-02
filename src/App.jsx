@@ -441,6 +441,9 @@ export default function App() {
           <Route path="/servicio" element={<AreaProtegida><PanelVendedor /></AreaProtegida>} />
           <Route path="/garantias" element={<AreaProtegida><PanelVendedor /></AreaProtegida>} />
           <Route path="/autorizaciones" element={<AreaProtegida><PanelVendedor /></AreaProtegida>} />
+          {/* Asistencia: mi jornada la marca todo el equipo; el tablero es del dueño. */}
+          <Route path="/jornada" element={<AreaProtegida><PanelVendedor /></AreaProtegida>} />
+          <Route path="/asistencia" element={<AreaProtegida owner><PanelVendedor /></AreaProtegida>} />
           <Route path="/ops" element={<AreaProtegida><PanelVendedor /></AreaProtegida>} />
           <Route path="/resumen" element={<AreaProtegida><PanelVendedor /></AreaProtegida>} />
           {/* #251: el menú dice «Inicio»; /inicio es alias de la ruta canónica. */}

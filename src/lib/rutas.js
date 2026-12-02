@@ -39,6 +39,9 @@ export const RUTA_DE_VISTA = {
   analisis: '/analisis',
   finanzas: '/finanzas',
   equipo: '/configuracion',
+  // Asistencia: mi jornada (todo el equipo) y el tablero del dueño.
+  jornada: '/jornada',
+  asistencia: '/asistencia',
   'mi-cuenta': '/mi-cuenta',
   celulares: '/celulares',
   comparador: '/comparador',
@@ -108,6 +111,8 @@ export const DESTINO_LEGADO = {
   equipo: '/configuracion',
   config: '/configuracion',
   configuracion: '/configuracion',
+  jornada: '/jornada',
+  asistencia: '/asistencia',
   // #253: Mi cuenta es personal y su URL canónica es /mi-cuenta (el dueño la
   // sigue viendo como pestaña de Configuración).
   'mi-cuenta': '/mi-cuenta',

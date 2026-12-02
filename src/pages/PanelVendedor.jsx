@@ -55,6 +55,8 @@ const Compras = lazy(() => import('@/components/control/Compras'))
 const Config = lazy(() => import('@/components/control/Config'))
 const MiCuenta = lazy(() => import('@/components/cuenta/MiCuenta'))
 const Equipo = lazy(() => import('@/components/control/Equipo'))
+const MiJornada = lazy(() => import('@/components/equipo/MiJornada'))
+const AsistenciaEquipo = lazy(() => import('@/components/equipo/AsistenciaEquipo'))
 const Ops = lazy(() => import('@/pages/Ops'))
 const Autorizaciones = lazy(() => import('@/components/control/Autorizaciones'))
 const ServicioGarantias = lazy(() => import('@/components/control/ServicioGarantias'))
@@ -226,7 +228,7 @@ const OWNER_NAV = [
   },
   {
     titulo: 'Configuración',
-    items: [['equipo', 'Configuración', 'settings'], ['ayuda', 'Ayuda', 'info']],
+    items: [['equipo', 'Configuración', 'settings'], ['asistencia', 'Asistencia', 'clock'], ['ayuda', 'Ayuda', 'info']],
   },
 ]
 
@@ -580,7 +582,9 @@ export default function PanelVendedor() {
     // los enlaces viejos siguen abriendo la sección, con el módulo Taller).
     // 'mi-cuenta' (#253) es personal: cualquier rol entra a su perfil desde el avatar.
     const accesosPropietario = ['inventario', 'garantias', 'mi-cuenta'].filter(id => !modulos.resuelto || itemVisible(id))
-    return esOwner ? [...base, ...accesosPropietario, ...pendientes] : [...base, 'mi-cuenta', ...pendientes]
+    // 'jornada' es personal (se entra desde el menú del perfil, no del nav),
+    // válido para todo el equipo; 'asistencia' (tablero) es ítem del nav del dueño.
+    return esOwner ? [...base, ...accesosPropietario, 'jornada', ...pendientes] : [...base, 'mi-cuenta', 'jornada', ...pendientes]
   }, [esOwner, navActual, navDelRol, itemVisible, modulos.resuelto])
   // Módulo apagado que controla la ruta actual (null si es del núcleo o está activo).
   const idEnUrl = subpadre ? routeSeccion : routeVista
@@ -1017,6 +1021,7 @@ export default function PanelVendedor() {
         usuario={usuario}
         perfilEmpresa={perfilEmpresa}
         onMiCuenta={() => ir('mi-cuenta')}
+        onJornada={() => ir('jornada')}
         onLogout={() => setSalirAbierto(true)}
         onLockRequest={pedirBloqueo}
         notificacionesActivas
@@ -1124,6 +1129,8 @@ export default function PanelVendedor() {
 
           {esOwner && subpadre === 'stock' && <Inventario tab={vista} onTabChange={irASubtab} />}
           {vista === 'plantillas' && <WhatsAppTemplates />}
+          {vista === 'jornada' && <MiJornada />}
+          {esOwner && vista === 'asistencia' && <AsistenciaEquipo />}
           {!subpadre && vista === 'mi-cuenta' && <MiCuenta preferencias={preferencias} onCambiarPreferencias={cambiarPreferencias} />}
           {esOwner && vista === 'celulares' && <Celulares />}
           {esOwner && vista === 'comparador' && <Comparador />}

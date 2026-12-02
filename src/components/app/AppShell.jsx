@@ -73,6 +73,7 @@ export default function AppShell({
   esOwner = false,
   usuario,
   onMiCuenta,
+  onJornada,
   onLogout,
   onLockRequest,
   onSearch,
@@ -789,6 +790,18 @@ export default function AppShell({
               }}
             >
               Mi perfil
+            </button>
+          )}
+          {onJornada && (
+            <button
+              type="button"
+              className="min-h-11 text-left"
+              onClick={() => {
+                setProfileOpen(false)
+                onJornada()
+              }}
+            >
+              Mi jornada
             </button>
           )}
           {profileDestinations.map(([id, label]) => (

@@ -66,17 +66,17 @@ export type UserRole = (typeof USER_ROLES)[number]
 // authority; configured permissions can only reduce the baseline of a role.
 const ROLE_PERMISSIONS: Record<UserRole, readonly string[]> = {
   ADMIN: ['*'],
-  GERENTE: ['dashboard:read', 'reports:read', 'products:manage', 'stock:manage', 'orders:manage', 'customers:manage', 'purchases:manage', 'cash:manage', 'warranties:manage', 'tradeins:manage', 'promotions:manage', 'service:manage', 'delivery:manage'],
-  VENDEDOR: ['pos:use', 'orders:own', 'customers:manage', 'products:read', 'stock:read', 'promotions:read', 'tradeins:receive', 'delivery:manage'],
-  CAJERA: ['pos:use', 'orders:branch', 'customers:manage', 'products:read', 'stock:read', 'payments:manage', 'delivery:manage'],
+  GERENTE: ['dashboard:read', 'reports:read', 'products:manage', 'stock:manage', 'orders:manage', 'customers:manage', 'purchases:manage', 'cash:manage', 'warranties:manage', 'tradeins:manage', 'promotions:manage', 'service:manage', 'delivery:manage', 'attendance:clock', 'attendance:manage'],
+  VENDEDOR: ['pos:use', 'orders:own', 'customers:manage', 'products:read', 'stock:read', 'promotions:read', 'tradeins:receive', 'delivery:manage', 'attendance:clock'],
+  CAJERA: ['pos:use', 'orders:branch', 'customers:manage', 'products:read', 'stock:read', 'payments:manage', 'delivery:manage', 'attendance:clock'],
   // Taller: ve stock y clientes y gestiona las órdenes de servicio técnico.
-  TECNICO: ['customers:manage', 'products:read', 'stock:read', 'service:manage', 'warranties:manage'],
+  TECNICO: ['customers:manage', 'products:read', 'stock:read', 'service:manage', 'warranties:manage', 'attendance:clock'],
   // Reparto propio: solo sus pedidos asignados, el pre-cobro en la calle y la
   // rendición en la tienda. No cobra ni vende desde el panel de venta.
-  REPARTIDOR: ['delivery:use'],
+  REPARTIDOR: ['delivery:use', 'attendance:clock'],
   // Compras: lo que falta comprar, compras, lotes y recepción. No vende, no
   // cobra y no paga (marcar pagado sigue siendo de quien maneja la caja).
-  COMPRAS: ['stock:manage', 'stock:read', 'products:read'],
+  COMPRAS: ['stock:manage', 'stock:read', 'products:read', 'attendance:clock'],
 }
 
 type ScheduleWindow = { days: number[]; start: string; end: string }
@@ -106,6 +106,8 @@ export const PERMISSION_CATALOG: readonly { id: string; label: string }[] = [
   { id: 'tradeins:manage', label: 'Pipeline de Trade-In' },
   { id: 'promotions:read', label: 'Consultar promociones' },
   { id: 'promotions:manage', label: 'Gestionar promociones' },
+  { id: 'attendance:clock', label: 'Marcar su propia entrada y salida' },
+  { id: 'attendance:manage', label: 'Ver y corregir la asistencia del equipo' },
 ]
 
 /** Permisos base del rol (sin el comodín del ADMIN). */

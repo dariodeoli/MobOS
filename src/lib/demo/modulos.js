@@ -28,6 +28,7 @@ export function estadoDemoModulos() {
 export const VISTAS_DEMO = {
   // Núcleo
   clientes: '/clientes', equipo: '/configuracion/equipo',
+  jornada: '/jornada', asistencia: '/asistencia',
   cargar: '/pos', pedidos: '/pedidos', cotizaciones: '/cotizaciones', autorizaciones: '/autorizaciones',
   unidades: '/stock/unidades', productos: '/productos', compras: '/compras',
   alertas: '/stock/alertas', vendidos: '/stock/vendidos', eliminados: '/stock/eliminados',
