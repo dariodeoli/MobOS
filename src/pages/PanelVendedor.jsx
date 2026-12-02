@@ -228,7 +228,7 @@ const OWNER_NAV = [
   },
   {
     titulo: 'Configuración',
-    items: [['equipo', 'Configuración', 'settings'], ['asistencia', 'Asistencia', 'clock'], ['ayuda', 'Ayuda', 'info']],
+    items: [['equipo', 'Configuración', 'settings'], ['ayuda', 'Ayuda', 'info']],
   },
 ]
 
@@ -584,7 +584,7 @@ export default function PanelVendedor() {
     const accesosPropietario = ['inventario', 'garantias', 'mi-cuenta'].filter(id => !modulos.resuelto || itemVisible(id))
     // 'jornada' es personal (se entra desde el menú del perfil, no del nav),
     // válido para todo el equipo; 'asistencia' (tablero) es ítem del nav del dueño.
-    return esOwner ? [...base, ...accesosPropietario, 'jornada', ...pendientes] : [...base, 'mi-cuenta', 'jornada', ...pendientes]
+    return esOwner ? [...base, ...accesosPropietario, 'jornada', 'asistencia', ...pendientes] : [...base, 'mi-cuenta', 'jornada', ...pendientes]
   }, [esOwner, navActual, navDelRol, itemVisible, modulos.resuelto])
   // Módulo apagado que controla la ruta actual (null si es del núcleo o está activo).
   const idEnUrl = subpadre ? routeSeccion : routeVista
@@ -1022,6 +1022,7 @@ export default function PanelVendedor() {
         perfilEmpresa={perfilEmpresa}
         onMiCuenta={() => ir('mi-cuenta')}
         onJornada={() => ir('jornada')}
+        onAsistencia={esOwner ? () => ir('asistencia') : undefined}
         onLogout={() => setSalirAbierto(true)}
         onLockRequest={pedirBloqueo}
         notificacionesActivas

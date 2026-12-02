@@ -74,6 +74,7 @@ export default function AppShell({
   usuario,
   onMiCuenta,
   onJornada,
+  onAsistencia,
   onLogout,
   onLockRequest,
   onSearch,
@@ -802,6 +803,18 @@ export default function AppShell({
               }}
             >
               Mi jornada
+            </button>
+          )}
+          {onAsistencia && (
+            <button
+              type="button"
+              className="min-h-11 text-left"
+              onClick={() => {
+                setProfileOpen(false)
+                onAsistencia()
+              }}
+            >
+              Asistencia del equipo
             </button>
           )}
           {profileDestinations.map(([id, label]) => (
