@@ -62,6 +62,9 @@ model Tenant {
   unitCodePrefix      String?
   tenantSequences     TenantSequence[]
   stockArrivals       StockArrival[]
+  workSchedules       WorkSchedule[]
+  attendanceRecords   AttendanceRecord[]
+  attendanceAdjustments AttendanceAdjustment[]
   // Umbrales de autorización: gasto y compra a crédito sin autorización de
   // gerencia para los roles operativos. Null usa el default de la aplicación.
   expenseLimitPyg        BigInt?
@@ -330,6 +333,8 @@ model Branch {
   deliveryWeeklyCloses DeliveryWeeklyClose[]
   deliveryDailyCloses DeliveryDailyClose[]
   branchUsages UserBranchUsage[]
+  workSchedules WorkSchedule[]
+  attendanceRecords AttendanceRecord[]
   tradeInDevices TradeInDevice[]
   cashSessions   CashSession[]
   purchases      PurchaseOrder[]
@@ -395,6 +400,9 @@ model User {
   branchUsages        UserBranchUsage[]
   usageSessions       UsageSession[]
   avatar              UserAvatar?
+  workSchedules       WorkSchedule[]
+  attendanceRecords   AttendanceRecord[]
+  attendanceAdjustmentsMade AttendanceAdjustment[] @relation("AttendanceAdjuster")
   openedCashSessions  CashSession[]   @relation("CashOpenedBy")
   inventoryVerifications InventoryUnit[] @relation("InventoryUnitVerifier")
   closedCashSessions  CashSession[]   @relation("CashClosedBy")
@@ -4555,4 +4563,107 @@ model PrintTemplateDefault {
   updatedAt DateTime @updatedAt
   @@unique([tenantId, scopeKey, kind])
   @@index([tenantId, branchId])
+}
+
+// ─── Asistencia del equipo (entrada y salida con foto) ───────────────────────
+// Reloj de entrada/salida por sucursal y por persona. La hora la pone el
+// servidor; la identidad sale de la sesión. Los retrasos informan, no descuentan.
+enum AttendanceMarkStatus {
+  ON_TIME   // dentro del horario (o antes)
+  LATE      // entró pasada la hora + tolerancia
+  EARLY     // salió antes de la hora de salida
+}
+
+// Horario de trabajo. Se resuelve de lo más específico a lo general:
+// persona (userId) → sucursal (branchId) → tienda (ambos null).
+model WorkSchedule {
+  id           String   @id @default(cuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Días que aplica: 0 = domingo … 6 = sábado.
+  weekdays     Int[]
+  // "HH:mm" en la zona horaria del tenant.
+  startTime    String
+  endTime      String
+  toleranceMin Int      @default(0)
+  // La foto al marcar es obligatoria salvo que la tienda la apague.
+  requirePhoto Boolean  @default(true)
+  // Geocerca: solo se marca dentro del local. Si hay centro cargado y
+  // requireLocation está activo, fuera del radio no se deja marcar.
+  requireLocation Boolean @default(true)
+  latitude      Float?
+  longitude     Float?
+  geofenceRadiusM Int?   @default(150)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tenantId, userId])
+  @@index([tenantId, branchId])
+}
+
+// Una marca por persona y día (entrada y salida en el mismo registro). El
+// horario vigente se congela al marcar para que editarlo no cambie el historial.
+model AttendanceRecord {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchId      String?
+  branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  // Día local "YYYY-MM-DD" en la zona del tenant.
+  date          String
+  // Horario congelado al marcar.
+  scheduleStart String?
+  scheduleEnd   String?
+  toleranceMin  Int?
+
+  checkInAt        DateTime?
+  checkInStatus    AttendanceMarkStatus?
+  checkInMinutes   Int?
+  checkInPhotoKey  String?
+  checkInPhotoData Bytes?  @db.ByteA
+  checkInPhotoMime String?
+  checkInLat       Float?
+  checkInLng       Float?
+  checkInWithinFence Boolean?
+
+  checkOutAt        DateTime?
+  checkOutStatus    AttendanceMarkStatus?
+  checkOutMinutes   Int?
+  checkOutPhotoKey  String?
+  checkOutPhotoData Bytes?  @db.ByteA
+  checkOutPhotoMime String?
+  checkOutLat       Float?
+  checkOutLng       Float?
+  checkOutWithinFence Boolean?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  adjustments   AttendanceAdjustment[]
+
+  @@unique([tenantId, userId, date])
+  @@index([tenantId, date])
+  @@index([tenantId, branchId, date])
+}
+
+// Corrección o justificación del dueño/encargado sobre una marca, con auditoría.
+model AttendanceAdjustment {
+  id         String           @id @default(cuid())
+  tenantId   String
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  recordId   String
+  record     AttendanceRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  byUserId   String
+  byUser     User             @relation("AttendanceAdjuster", fields: [byUserId], references: [id], onDelete: Cascade)
+  reason     String
+  detail     Json?
+  createdAt  DateTime         @default(now())
+
+  @@index([tenantId, recordId])
 }
