@@ -11,6 +11,12 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.253 — 2026-12-02
+
+- **Equipo:** llegó **Asistencia**. Cada persona marca su entrada y su salida del día con una foto desde el celular; la hora la pone el sistema y avisa si llegó tarde o se fue antes. Se marca desde «Mi jornada», en el menú del perfil.
+- **Equipo:** el dueño ve en **Configuración → Asistencia** el día con las fotos, el resumen del mes (días trabajados, retrasos y minutos, salidas anticipadas) y arma los horarios por sucursal o por persona. Puede exigir que la marca sea solo desde adentro del local y que lleve foto.
+- **Ventas:** el carrito de la computadora quedó más claro: fotos de producto más grandes, el botón «Quitar» con su palabra en vez de un tachito, y «Cobrar» en el verde de la marca, más grande y con flecha.
+
 ## v1.0.252 — 2026-11-11
 
 - **Inventario:** en la ficha de un accesorio (o cualquier producto sin IMEI) hay un botón «Sumar stock»: escribís cuántas unidades entran y queda anotado en el historial del producto.
