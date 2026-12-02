@@ -305,8 +305,9 @@ html.dark .shell-nav-v2 .pos-f2 .pos-cliente input[aria-label='Nombre, teléfono
 
 /* Líneas: nombre y total arriba; IMEI/precio y el paso de cantidad abajo. */
 .pos-tk-lineas > .pos-linea {
-  /* Línea aireada: foto grande, nombre y precio que se leen de lejos. */
-  padding: 12px 20px 12px 18px;
+  /* En md/escritorio se mantiene la densidad (#249: fila colapsada ≤70px); el
+     aire extra queda para el celular, más abajo. */
+  padding: 6px 20px 6px 18px;
 }
 .pos-tk-lineas.divide-y > :not([hidden]) ~ :not([hidden]) {
   border-top-style: solid;
@@ -345,14 +346,15 @@ html.dark .shell-nav-v2 .pos-f2 .pos-cliente input[aria-label='Nombre, teléfono
       'foto nombre paso detalle quitar';
     align-items: center;
     column-gap: 6px;
-    row-gap: 6px;
+    row-gap: 2px;
   }
-  /* La miniatura acompaña al nombre: se reconoce el producto de un vistazo. */
+  /* La miniatura acompaña al nombre: se reconoce el producto de un vistazo.
+     40px en md mantiene la fila colapsada bajo 70px (#249). */
   .pos-linea-fila > .pos-linea-foto {
     grid-area: foto;
     align-self: start;
-    width: 48px !important;
-    height: 48px !important;
+    width: 40px !important;
+    height: 40px !important;
     margin-right: 8px;
   }
   .pos-linea-nombre {
