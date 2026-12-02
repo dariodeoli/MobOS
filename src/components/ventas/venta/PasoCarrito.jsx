@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react'
 import { Label, MoneyInput } from '@/components/ui'
 import ListaVenta from './ListaVenta'
 import LineasSoloLectura from './LineasSoloLectura'
@@ -180,9 +181,9 @@ export default function PasoCarrito({
       <div className="pos-tk-pie shrink-0 border-t border-ink-600 bg-ink px-3 py-2">
         {/* Acciones secundarias (íconos con tooltip): sobre el resumen. */}
         {acciones && !modoCobro && <div className="pos-tk-acciones-fila">{acciones}</div>}
-        {/* Resumen del ticket: subtotal y descuento siempre que haya líneas; el
-            envío solo si suma. */}
-        {items.length > 0 && (
+        {/* Resumen del ticket: solo cuando explica el Total (hay descuento o
+            envío); sin ajustes, subtotal y total son el mismo número. */}
+        {items.length > 0 && (descuentoTotal > 0 || Number(montoDelivery || 0) > 0) && (
           <dl className="pos-tk-resumen pos-money-row text-xs text-mute">
             <div><dt>Subtotal</dt><dd className="pos-money-value whitespace-nowrap tabular-nums text-fore">{gs(totalCarrito)}</dd></div>
             <div className={descuentoTotal > 0 ? 'text-warn' : undefined}><dt>Descuento</dt><dd className="pos-money-value whitespace-nowrap tabular-nums">{descuentoTotal > 0 ? `− ${gs(descuentoTotal)}` : gs(0)}</dd></div>
@@ -207,6 +208,7 @@ export default function PasoCarrito({
               className="pos-tk-cobrar hidden h-11 shrink-0 items-center justify-center gap-2 rounded-lg px-4 text-sm font-bold transition md:inline-flex lg:h-10"
             >
               <span>Cobrar</span> <span className="tabular-nums">{gs(totalGeneral ?? totalCarrito)}</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
               <kbd className="pos-tk-atajo" aria-hidden="true">F2</kbd>
               <span className="sr-only">Listo, ir a cobrar</span>
             </button>
