@@ -84,7 +84,7 @@ export const PRIMARY_SECTIONS = [
     id: 'configuracion',
     label: 'Configuración',
     icon: 'settings',
-    groups: [['equipo', 'Configuración', ['equipo']]],
+    groups: [['equipo', 'Configuración', ['equipo']], ['asistencia', 'Asistencia', ['asistencia']]],
   },
 ].map(section => ({ ...section, destinations: section.groups.flatMap(group => group[2]) }))
 

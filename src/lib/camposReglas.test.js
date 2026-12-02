@@ -95,7 +95,9 @@ test('las subidas de archivos pasan por el objeto compartido', () => {
   // que lo esconde y ofrece un boton propio en espanol.
   // La galería de fotos de producto (#404) necesita varios archivos, cámara y
   // soltar archivos: el input también está oculto y con botones en español.
-  const permitidos = new Set(['components/shared/AttachmentInput.jsx', 'components/productos/GaleriaFotosProducto.jsx'])
+  // Mi jornada (#asistencia): la cámara frontal para la foto de entrada/salida;
+  // el input está oculto y se dispara desde un botón en español.
+  const permitidos = new Set(['components/shared/AttachmentInput.jsx', 'components/productos/GaleriaFotosProducto.jsx', 'components/equipo/MiJornada.jsx'])
   const culpables = archivosFuente()
     .filter((archivo) => /type="file"/.test(archivo.contenido) && !permitidos.has(archivo.ruta))
     .map((archivo) => archivo.ruta)
