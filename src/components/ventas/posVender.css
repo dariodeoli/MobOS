@@ -305,17 +305,29 @@ html.dark .shell-nav-v2 .pos-f2 .pos-cliente input[aria-label='Nombre, teléfono
 
 /* Líneas: nombre y total arriba; IMEI/precio y el paso de cantidad abajo. */
 .pos-tk-lineas > .pos-linea {
-  /* 8px arriba/abajo: la línea de dos renglones queda en ≤70px (densidad #249). */
-  padding: 8px 20px 8px 18px;
+  /* Línea aireada: foto grande, nombre y precio que se leen de lejos. */
+  padding: 12px 20px 12px 18px;
 }
 .pos-tk-lineas.divide-y > :not([hidden]) ~ :not([hidden]) {
-  border-top-style: dashed;
+  border-top-style: solid;
   border-color: var(--pv-line);
+}
+/* El acento izquierdo solo aparece cuando la línea pide algo (IMEI, agotado…). */
+.pos-tk-lineas > .pos-linea[data-estado='listo'] {
+  border-left-color: transparent;
+}
+.pos-linea-nombre > b {
+  font-size: 15px;
+  font-weight: var(--ds-weight-semibold);
+}
+.pos-linea-foto {
+  border-radius: 12px;
 }
 .pos-linea-paso {
   border: 1px solid var(--pv-line);
-  border-radius: var(--ds-radius-md);
+  border-radius: 999px;
   background: var(--pv-surface);
+  padding-inline: 2px;
 }
 .pos-linea-total .pos-money-value {
   color: var(--pv-text);
@@ -332,16 +344,16 @@ html.dark .shell-nav-v2 .pos-f2 .pos-cliente input[aria-label='Nombre, teléfono
       'foto nombre total total total'
       'foto nombre paso detalle quitar';
     align-items: center;
-    column-gap: 4px;
-    row-gap: 2px;
+    column-gap: 6px;
+    row-gap: 6px;
   }
   /* La miniatura acompaña al nombre: se reconoce el producto de un vistazo. */
   .pos-linea-fila > .pos-linea-foto {
     grid-area: foto;
     align-self: start;
-    width: 36px !important;
-    height: 36px !important;
-    margin-right: 6px;
+    width: 48px !important;
+    height: 48px !important;
+    margin-right: 8px;
   }
   .pos-linea-nombre {
     grid-area: nombre;
@@ -365,7 +377,7 @@ html.dark .shell-nav-v2 .pos-f2 .pos-cliente input[aria-label='Nombre, teléfono
     grid-area: quitar;
   }
   .pos-linea-total .pos-money-value {
-    font-size: var(--ds-text-md);
+    font-size: 16px;
   }
 }
 /* Quitar siempre a la vista (callado); se enciende con el mouse o el foco. */
@@ -475,28 +487,37 @@ html.dark .shell-nav-v2 .pos-f2 .pos-cliente input[aria-label='Nombre, teléfono
   gap: 10px;
 }
 .shell-nav-v2 .pos-f2 .pos-tk-total [data-testid='carrito-total'] {
-  font-size: 28px;
+  font-size: 30px;
   font-weight: var(--ds-weight-bold);
   letter-spacing: var(--ds-tracking-title);
 }
 .shell-nav-v2 .pos-f2 .pos-tk-total-etiqueta {
-  font-size: var(--ds-text-xs);
-  letter-spacing: var(--ds-tracking-label);
-  text-transform: uppercase;
+  font-size: 20px;
+  font-weight: var(--ds-weight-bold);
+  letter-spacing: var(--ds-tracking-title);
+  text-transform: none;
+  color: var(--pv-text);
 }
-/* «Cobrar Gs X»: grafito de alto contraste (en oscuro, el acento). */
+.shell-nav-v2 .pos-f2 .pos-tk-total-etiqueta .pos-tk-items {
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-regular, 400);
+  letter-spacing: 0;
+  color: var(--pv-muted);
+}
+/* «Cobrar Gs X»: la acción principal, en el color de la marca. */
 .shell-nav-v2 .pos-f2 .pos-tk-cobrar {
   width: 100%;
-  min-height: 52px;
-  border-radius: var(--ds-radius-md);
-  background: rgb(var(--ds-chrome));
-  color: rgb(var(--ds-chrome-text));
-  font-size: 16px;
-  font-weight: var(--ds-weight-semibold);
+  min-height: 56px;
+  border-radius: 14px;
+  background: rgb(var(--ds-accent-strong));
+  color: rgb(var(--c-onbrand));
+  font-size: 17px;
+  font-weight: var(--ds-weight-bold);
+  box-shadow: 0 8px 20px -10px rgb(var(--ds-accent-strong) / 0.8);
 }
 .shell-nav-v2 .pos-f2 .pos-tk-cobrar:hover {
-  background: rgb(var(--ds-chrome-hover));
-  filter: none;
+  background: rgb(var(--ds-accent-strong));
+  filter: brightness(1.06);
 }
 .shell-nav-v2 .pos-f2 .pos-tk-cobrar:focus-visible {
   outline: 2px solid rgb(var(--ds-accent));

@@ -140,9 +140,9 @@ export default function FilaVenta({
     >
       <div className="pos-linea-fila flex flex-wrap items-center gap-2.5">
         {imagen ? (
-          <FotoProducto src={imagen} size={40} className="pos-linea-foto" />
+          <FotoProducto src={imagen} size={48} className="pos-linea-foto" />
         ) : (
-          <span className="pos-linea-foto grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-fono/10 text-fono-light">
+          <span className="pos-linea-foto grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-fono/10 text-fono-light">
             <IconoCategoria categoria={producto?.category || producto?.categoria || producto?.name || producto?.nombre || ''} className="h-5 w-5" />
           </span>
         )}
@@ -240,13 +240,14 @@ export default function FilaVenta({
           </button>
           <button
             type="button"
-            className="pos-linea-quitar toque-44 grid h-11 w-11 shrink-0 place-items-center rounded-lg text-mute transition hover:bg-bad/10 hover:text-bad disabled:opacity-50 md:h-8 md:w-8"
+            className="pos-linea-quitar toque-44 grid h-11 w-11 shrink-0 place-items-center rounded-lg text-mute transition hover:bg-bad/10 hover:text-bad disabled:opacity-50 md:h-8 md:w-auto md:px-2"
             title="Eliminar línea"
             aria-label={`Eliminar ${item.nombre}`}
             disabled={guardando}
             onClick={pedirQuitar}
           >
-            <Icon name="trash" className="h-3.5 w-3.5" />
+            <Icon name="trash" className="h-3.5 w-3.5 md:hidden" />
+            <span className="hidden text-xs font-semibold md:inline">Quitar</span>
           </button>
         </div>
       </div>
