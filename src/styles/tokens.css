@@ -61,17 +61,18 @@
   /* Margen lateral de página: 16 en celular, 24 desde md. */
   --ds-gutter: 16px;
 
-  /* ── Cromo grafito (menú lateral y barra superior móvil) ── */
-  --ds-chrome: 26 27 30;
-  --ds-chrome-raised: 36 37 41;
-  --ds-chrome-hover: 46 47 52;
-  --ds-chrome-border: 58 59 65;
-  --ds-chrome-text: 237 238 241;
-  --ds-chrome-muted: 168 170 178;
-  --ds-chrome-accent: 52 225 160;
+  /* ── Cromo «Signal» (menú lateral y barra superior móvil): casi-negro
+     esmeralda, no grafito neutro ── */
+  --ds-chrome: 7 18 14;
+  --ds-chrome-raised: 15 30 25;
+  --ds-chrome-hover: 23 42 35;
+  --ds-chrome-border: 40 60 51;
+  --ds-chrome-text: 236 244 240;
+  --ds-chrome-muted: 160 178 170;
+  --ds-chrome-accent: 16 228 154;
 
   /* ── Acento único (marca) ── */
-  --ds-accent: 4 120 87; /* subrayado de pestaña, marcadores, enlaces */
+  --ds-accent: 10 125 78; /* subrayado de pestaña, marcadores, enlaces */
   --ds-accent-strong: 16 185 129; /* relleno de la acción principal (= --c-fono) */
 
   /* ── Aviso de modo (demo) ── */
@@ -94,13 +95,13 @@
 }
 
 html.dark {
-  --ds-chrome: 12 12 14;
-  --ds-chrome-raised: 22 22 25;
-  --ds-chrome-hover: 33 33 37;
-  --ds-chrome-border: 42 42 47;
-  --ds-chrome-text: 237 238 241;
-  --ds-chrome-muted: 160 162 171;
-  --ds-chrome-accent: 52 225 160;
+  --ds-chrome: 4 11 8;
+  --ds-chrome-raised: 12 24 19;
+  --ds-chrome-hover: 20 36 30;
+  --ds-chrome-border: 36 54 46;
+  --ds-chrome-text: 236 244 240;
+  --ds-chrome-muted: 156 176 167;
+  --ds-chrome-accent: 25 236 157;
 
   --ds-accent: 52 225 160;
   --ds-accent-strong: 5 241 156;

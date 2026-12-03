@@ -21,12 +21,15 @@
 
 .shell-nav-v2,
 .v3-portal {
-  --v3-radius-card: 16px;
-  --v3-radius-control: 10px;
-  --v3-radius-field: 12px;
+  --v3-radius-card: 20px;
+  --v3-radius-control: 12px;
+  --v3-radius-field: 14px;
   --v3-hairline: rgb(var(--c-ink-600) / .7);
   --v3-ease: cubic-bezier(.2, .8, .2, 1);
   --v3-fast: 160ms;
+  /* Acento «Signal»: glow esmeralda de marca para lo activo y lo principal. */
+  --v3-glow: 0 18px 48px -18px rgb(var(--c-fono) / .42);
+  --v3-glow-soft: 0 10px 26px -14px rgb(var(--c-fono) / .35);
   /* Elevación en capas: borde de luz + contacto + ambiente. */
   --v3-elev-1: 0 0 0 1px rgb(24 32 28 / .045), 0 1px 2px rgb(24 32 28 / .05), 0 2px 8px -2px rgb(24 32 28 / .06);
   --v3-elev-2: 0 0 0 1px rgb(24 32 28 / .05), 0 2px 4px rgb(24 32 28 / .05), 0 12px 28px -12px rgb(24 32 28 / .16);
@@ -333,6 +336,50 @@ html.dark .v3-portal {
 @keyframes v3-aparece { from { opacity: 0; } to { opacity: 1; } }
 .shell-nav-v2.shell-nav-v2 .shell-body > main,
 .shell-nav-v2.shell-nav-v2 .shell-body > div > main { animation: v3-aparece .22s var(--v3-ease) both; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   Capa «Signal» — acento esmeralda/cian, glow y profundidad
+   ────────────────────────────────────────────────────────────────────────
+   Hereda el mismo lenguaje que el landing: lavado esmeralda muy suave en el
+   lienzo (detrás de tarjetas opacas, no afecta contraste de texto), barra de
+   acento en lo activo, glow en la acción principal y pestañas con subrayado de
+   marca. Solo presentación: no toca --c-*, geometría ni min-height. */
+.shell-nav-v2.shell-nav-v2 .shell-body {
+  background-image: radial-gradient(70% 55% at 100% -5%, rgb(var(--c-fono) / .06), transparent 72%);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+/* Ítem activo del menú lateral y del rail de config: barra de acento esmeralda
+   + anillo sutil, sobre la misma superficie elevada (texto intacto = AA). */
+.shell-nav-v2.tema-v2 [data-testid='shell-lateral'] nav [aria-current='page'],
+.shell-nav-v2.tema-v2 .shell-section-tabs[data-vertical] [aria-current='page'] {
+  box-shadow: var(--v3-elev-1), inset 3px 0 0 rgb(var(--c-fono)), 0 0 0 1px rgb(var(--c-fono) / .16);
+}
+/* Píldora activa en pestañas segmentadas: glow suave de marca. */
+.shell-nav-v2.tema-v2 .shell-section-tabs[data-segmented] [aria-current='page'] {
+  box-shadow: var(--v3-elev-1), 0 0 0 1px rgb(var(--c-fono) / .22);
+}
+/* Pestañas de sección (subrayado): la activa lleva un subrayado de marca grueso. */
+.shell-nav-v2.shell-nav-v2 .shell-section-tabs:not([data-segmented]):not([data-vertical]) [aria-current='page'] {
+  box-shadow: inset 0 -3px 0 rgb(var(--c-fono));
+}
+/* Acción principal: el relleno de marca gana glow esmeralda (como el CTA del
+   landing); el color de fondo lo sigue poniendo el tema (contratos intactos). */
+.shell-nav-v2.shell-nav-v2 button.bg-fono:not([role='switch']),
+.v3-portal button.bg-fono:not([role='switch']) {
+  box-shadow: var(--v3-bevel), var(--v3-glow-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .shell-nav-v2 button.bg-fono:not([role='switch']):hover:not(:disabled),
+  .v3-portal button.bg-fono:not([role='switch']):hover:not(:disabled) {
+    box-shadow: var(--v3-bevel), var(--v3-glow);
+  }
+}
+/* Tarjeta héroe / atajo principal: glow esmeralda más presente. */
+.shell-nav-v2.shell-nav-v2 .inicio-atajo[data-principal='true'],
+.shell-nav-v2.shell-nav-v2 .bg-gradient-to-br.from-fono-dark {
+  box-shadow: var(--v3-glow), inset 0 1px 0 rgb(255 255 255 / .25);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .shell-nav-v2 *,
