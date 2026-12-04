@@ -1,16 +1,16 @@
 /* Scoped to the authenticated shell; landing, portal and demo data are unchanged. */
 .shell-nav-v2 {
-  /* Dirección «Grafito» (src/styles/tokens.css): lienzo neutro frío,
-     superficies blancas y líneas hairline; el cromo grafito del menú se
-     aplica en panel-foundation.css. */
-  --c-paper: 241 241 243;
+  /* Dirección «Signal» (landing + panel): lienzo con tinte menta frío, tarjetas
+     blancas elevadas, líneas hairline cool y UN acento esmeralda/cian. El tono
+     de texto (--c-fore/--c-mute) conserva contraste AA (visualV3.test.js). */
+  --c-paper: 235 241 238;
   --c-ink: 255 255 255;
   --c-ink-900: 255 255 255;
-  --c-ink-800: 248 248 249;
-  --c-ink-600: 225 225 229;
-  --c-ink-700: 238 238 241;
-  --c-fore: 24 24 27;
-  --c-mute: 90 92 100;
+  --c-ink-800: 244 248 246;
+  --c-ink-600: 219 227 223;
+  --c-ink-700: 233 240 236;
+  --c-fore: 13 24 19;
+  --c-mute: 83 95 89;
   --shell-bottom-space: calc(56px + env(safe-area-inset-bottom, 0px));
 }
 /* #587: el rail colapsado es una columna de iconos estable. Nunca se desplaza
@@ -54,15 +54,17 @@
   }
 }
 .dark .shell-nav-v2 {
-  /* Oscuro de verdad: cuanto más elevada la superficie, más clara. */
-  --c-paper: 17 17 19;
-  --c-ink: 27 27 30;
-  --c-ink-900: 22 22 25;
-  --c-ink-800: 33 33 37;
-  --c-ink-600: 58 58 64;
-  --c-ink-700: 42 42 47;
-  --c-fore: 244 244 245;
-  --c-mute: 163 164 172;
+  /* Oscuro «Signal»: casi-negro esmeralda; cuanto más elevada la superficie,
+     más clara (contrato visualV3). El texto sobre fondos más oscuros gana
+     contraste, así que la dirección es segura para AA. */
+  --c-paper: 6 16 12;
+  --c-ink: 13 26 21;
+  --c-ink-900: 9 20 16;
+  --c-ink-800: 20 35 29;
+  --c-ink-700: 28 45 38;
+  --c-ink-600: 45 65 56;
+  --c-fore: 233 242 237;
+  --c-mute: 148 166 158;
 }
 .shell-nav-v2 .shell-body {
   padding-bottom: var(--shell-bottom-space);
