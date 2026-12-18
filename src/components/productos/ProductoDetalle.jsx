@@ -391,9 +391,11 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
               {Object.entries(UNIT_STATUS).map(([status, label]) => <div key={status} className="rounded-xl bg-ink-800/60 p-2.5 text-center"><p className="text-lg font-bold tabular-nums">{resumen[status] || 0}</p><p className="text-[10px] text-mute">{label}</p></div>)}
             </div>
             <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
-              {units.map(unit => <div key={unit.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-600 px-3 py-2 text-xs">
+              {units.map(unit => <div key={unit.id} className="grid grid-cols-[minmax(0,1fr)_3.75rem_7.5rem_6.5rem] items-center gap-x-2 rounded-lg border border-ink-600 px-3 py-2 text-xs">
                 <SerialTexto serial={unit.serial} />
-                <span className="flex items-center gap-2 text-mute">{unit.batteryHealth ? <MedidorBateria porcentaje={unit.batteryHealth} variante="chip" /> : null}{unit.location?.name || 'Sin ubicación'}<Badge color={UNIT_TONE[unit.status] || 'slate'}>{UNIT_STATUS[unit.status] || unit.status}</Badge></span>
+                <span className="justify-self-start">{unit.batteryHealth ? <MedidorBateria porcentaje={unit.batteryHealth} variante="chip" /> : null}</span>
+                <span className="truncate text-mute" title={unit.location?.name || 'Sin ubicación'}>{unit.location?.name || 'Sin ubicación'}</span>
+                <Badge color={UNIT_TONE[unit.status] || 'slate'} className="w-fit justify-self-start whitespace-nowrap">{UNIT_STATUS[unit.status] || unit.status}</Badge>
               </div>)}
             </div>
           </>}
