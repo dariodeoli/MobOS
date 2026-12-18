@@ -11,6 +11,10 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.256 — 2026-12-18
+
+- **Inventario:** en el catálogo de Productos, el estado de cada producto ahora refleja la **mezcla real** de sus unidades disponibles. Si un producto tiene nuevos y seminuevos a la vez, se ven las dos (o tres) etiquetas —Nuevo, Semi, Reac— en vez de decir solo «Nuevo»; el detalle con el conteo por estado aparece al pasar el mouse. Vale para la vista Tarjetas y la Lista.
+
 ## v1.0.254 — 2026-12-18
 
 - **Ventas:** buscar en el POS ahora entiende por palabras: escribir «ip 12» encuentra el iPhone 12 sin traer de más los 128/512.
