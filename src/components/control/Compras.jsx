@@ -110,14 +110,14 @@ const SUPPLIER_FIELDS = [
 
 function ProductLine({ products, line, index = 0, currency, onChange, onSelectProduct, onCreateProduct, canRemove, onRemove, onTouch, error = '' }) {
   const sufijo = `compra-linea-${index}`
-  return <div className="grid gap-2 rounded-xl border border-ink-600/70 p-3 sm:grid-cols-[minmax(0,1.6fr)_5.5rem_8rem_minmax(0,1fr)_auto] sm:items-end">
+  return <div className="grid gap-2 rounded-xl border border-ink-600/70 p-3 sm:grid-cols-[minmax(0,1.6fr)_4.75rem_9.5rem_minmax(0,1fr)_auto] sm:items-end">
     <div className="min-w-0" role="group" aria-label="Producto">
       <Label>Producto</Label>
       <ProductCombobox products={products} selectedId={line.productId} onSelect={(product) => { onTouch?.(); onSelectProduct(product) }} onCreate={onCreateProduct} placeholder="Buscar producto…" />
     </div>
     <div>
       <Label htmlFor={`${sufijo}-cantidad`}>Cantidad</Label>
-      <Input id={`${sufijo}-cantidad`} inputMode="numeric" value={line.quantity} onChange={(e) => onChange({ ...line, quantity: e.target.value.replace(/\D/g, '') })} onBlur={onTouch} placeholder="Cant." />
+      <Input id={`${sufijo}-cantidad`} inputMode="numeric" value={line.quantity ? Number(line.quantity).toLocaleString('es-PY') : ''} onChange={(e) => onChange({ ...line, quantity: e.target.value.replace(/\D/g, '') })} onBlur={onTouch} placeholder="Cant." />
     </div>
     <div>
       <Label htmlFor={`${sufijo}-costo`}>Costo unitario</Label>
