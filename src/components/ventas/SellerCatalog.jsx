@@ -5,6 +5,7 @@ import { useModulos } from '@/lib/useModulos'
 import { descargarCsvCliente } from '@/utils/descargarArchivo'
 import { copiarAlPortapapeles } from '@/utils/portapapeles'
 import { getProductos } from '@/lib/storage'
+import { listDemoUnits } from '@/lib/demoInventory'
 import { gs } from '@/utils/calculos'
 import { montoUsd } from '@/utils/moneda'
 import { categoriaMeta } from '@/lib/categoriasProducto'
@@ -38,7 +39,26 @@ import '@/components/stock/planilla.css'
 import '@/components/productos/productosRediseno.css'
 
 export const productFields = (row) => ({ ...row, id: row.id, name: row.name || row.nombre || '', sku: row.sku || '', price: row.pricePyg ?? row.precioVenta, stock: row.stock })
-const demoProducts = () => getProductos().filter((row) => row.activo !== false)
+// #31b: en el demo la condición real de un producto sale de sus unidades
+// serializadas DISPONIBLES (no de un campo estático), para que el badge muestre la
+// mezcla (nuevo + seminuevo) en vez de un único «Nuevo». En modo real, el backend
+// del catálogo adjunta `conditionCounts`; sin él, el badge cae al único `condition`.
+const contarCondicionesDemo = () => {
+  const porProducto = new Map()
+  for (const unidad of listDemoUnits()) {
+    if (!unidad?.productId || unidad.status !== 'AVAILABLE') continue
+    const cuenta = porProducto.get(unidad.productId) || { NEW: 0, USED: 0, REFURBISHED: 0 }
+    cuenta[unidad.condition || 'NEW'] = (cuenta[unidad.condition || 'NEW'] || 0) + 1
+    porProducto.set(unidad.productId, cuenta)
+  }
+  return porProducto
+}
+const demoProducts = () => {
+  const condiciones = contarCondicionesDemo()
+  return getProductos()
+    .filter((row) => row.activo !== false)
+    .map((row) => (condiciones.has(row.id) ? { ...row, conditionCounts: condiciones.get(row.id) } : row))
+}
 
 const CONDITION = { NEW: 'Nuevo', USED: 'Seminuevo', REFURBISHED: 'Reacondicionado' }
 const CONDITION_TONE = { NEW: 'green', USED: 'orange', REFURBISHED: 'slate' }
@@ -71,6 +91,24 @@ const usdTexto = (row) => usd(row) > 0 ? montoUsd(usd(row)) : '—'
 // Sin condición cargada el catálogo dice «Nuevo»; el color de la fila también.
 const condicionFila = (row) => ({ condition: row.condition || 'NEW' })
 
+// #31b: la condición del catálogo sale de las unidades DISPONIBLES, no de un campo
+// estático. Con una sola condición muestra su etiqueta (como antes); con mezcla,
+// cada condición presente con su conteo, para no decir «Nuevo» cuando adentro hay
+// nuevos + seminuevos. `conditionCounts` lo arma storage (demo) / el catálogo (real);
+// sin él cae al único `row.condition`.
+const CONDITION_ORDER = ['NEW', 'USED', 'REFURBISHED']
+const CONDITION_CORTO = { NEW: 'Nuevo', USED: 'Semi', REFURBISHED: 'Reac' }
+const resumenCondicion = (row) => {
+  const counts = row.conditionCounts
+  const presentes = counts ? CONDITION_ORDER.filter((clave) => counts[clave] > 0) : []
+  if (presentes.length <= 1) {
+    const unica = presentes[0] || row.condition || 'NEW'
+    return [{ key: unica, label: CONDITION[unica] || 'Nuevo', tone: CONDITION_TONE[unica] || 'slate', count: null }]
+  }
+  return presentes.map((clave) => ({ key: clave, label: CONDITION_CORTO[clave], tone: CONDITION_TONE[clave], count: counts[clave] }))
+}
+const tituloCondicion = (row) => resumenCondicion(row).map((c) => (c.count != null ? `${CONDITION[c.key]}: ${c.count}` : CONDITION[c.key])).join(' · ')
+
 function FilaProducto({ row, onClick, seleccionado = false, onAlternar, colores, mayoristas = true }) {
   const stock = Number(row.stock ?? 0)
   return (
@@ -90,7 +128,11 @@ function FilaProducto({ row, onClick, seleccionado = false, onAlternar, colores,
       </label>
       <span className={CELDA_IDENTIDAD_GRANDE} title={row.name}><FotoProducto src={fotoDe(row)} size={24} icono={categoriaMeta(row).icon} className="mr-1.5 align-middle" />{row.name}{textoCompatibilidad(row) && <span className="ml-1.5 text-[11px] font-normal text-mute">{textoCompatibilidad(row)}</span>}</span>
       <span className="truncate text-[11px] text-mute" title={row.category || undefined}>{categoriaMeta(row).label}</span>
-      <Badge color={CONDITION_TONE[row.condition] || 'slate'} className="w-fit justify-self-start whitespace-nowrap px-1.5 py-0.5 text-[10px]">{CONDITION[row.condition] || 'Nuevo'}</Badge>
+      <span className="flex min-w-0 flex-col justify-self-start gap-0.5" title={tituloCondicion(row)}>
+        {resumenCondicion(row).map((c) => (
+          <Badge key={c.key} color={c.tone} className="w-fit whitespace-nowrap px-1.5 py-0 text-[10px]">{c.label}</Badge>
+        ))}
+      </span>
       <span className="truncate font-mono text-[11px] text-mute" title={row.sku || undefined}>{row.sku || 'Sin SKU'}</span>
       {mayoristas && <span className="hidden whitespace-nowrap text-right text-xs tabular-nums text-mute xl:block">{mayorista(row) > 0 ? gs(mayorista(row)) : '—'}</span>}
       <span className="hidden whitespace-nowrap text-right text-xs tabular-nums text-mute xl:block">{usdTexto(row)}</span>
@@ -110,7 +152,11 @@ function TarjetaProducto({ row, onClick, mayoristas = true }) {
       <span className="flex items-start justify-between gap-2">
         <FotoProducto src={fotoDe(row)} size={40} icono={categoriaMeta(row).icon} />
         <b className="min-w-0 flex-1 truncate text-sm">{nombre}</b>
-        <Badge color={CONDITION_TONE[row.condition] || 'slate'}>{CONDITION[row.condition] || 'Nuevo'}</Badge>
+      </span>
+      <span className="mt-1 flex flex-wrap items-center gap-1" title={tituloCondicion(row)}>
+        {resumenCondicion(row).map((c) => (
+          <Badge key={c.key} color={c.tone} className="whitespace-nowrap">{c.label}</Badge>
+        ))}
       </span>
       <span className="mt-1 flex items-center gap-1.5">
         {cap && <span data-testid="producto-capacidad" className="shrink-0 rounded-full bg-fono/15 px-2 py-0.5 text-[11px] font-bold text-fono-light" title={`Capacidad ${cap}`}>{cap}</span>}
