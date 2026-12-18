@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { useTemaV2 } from '@/lib/temaV2'
-import { Modal, Skeleton } from '@/components/ui'
+import { Skeleton } from '@/components/ui'
+import { Modal } from '@/components/shared/popupKit'
 import Icon from '@/components/shared/Icon'
 import PersonaChip from '@/components/shared/PersonaChip'
 import SelectorSucursal from '@/components/shared/SelectorSucursal'
@@ -12,11 +13,14 @@ import ComoFuncionaDemo from '@/components/app/ComoFuncionaDemo'
 import PanelColaOffline from '@/components/ventas/PanelColaOffline'
 import SectionTabs from '@/components/app/SectionTabs'
 import { claveBadge, useBadgesPestanas } from '@/lib/badgesPestanas'
+import { usePendientesAprobacion } from '@/hooks/usePendientesAprobacion'
+import { infoBadge } from '@/components/app/sectionTabsBadge'
 import PageHeader from '@/components/app/PageHeader'
 import ThemeLogo from '@/components/app/ThemeLogo'
 import { RecordSlotContext } from '@/components/app/RecordHeader'
 import { SegmentosToolbarContext } from '@/components/app/SegmentosToolbar'
 import DemoBanner from '@/components/app/DemoBanner'
+import DemoVerComo, { DemoVerComoLista } from '@/components/app/DemoVerComo'
 import { usePantallaAngosta } from '@/hooks/usePantallaAngosta'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { useColaOffline } from '@/hooks/useColaOffline'
@@ -36,6 +40,11 @@ import {
   segmentosEnToolbar,
 } from '@/lib/shellNavigation'
 import './shellNavigation.css'
+import '@/styles/visual-v3.css'
+// Dirección «Grafito»: va después de v3 para ganarle a igual especificidad.
+import '@/styles/panel-foundation.css'
+// Páginas de listado (Stock, Clientes, Pedidos) en el mismo lenguaje.
+import '@/styles/panel-paginas.css'
 
 function textoColaOffline({ pendientes = 0, sinEmpresa = 0, conflictos = 0, otraEmpresa = 0, enLinea = true } = {}) {
   if (sinEmpresa > 0) return `${sinEmpresa} venta${sinEmpresa === 1 ? '' : 's'} sin empresa por confirmar`
@@ -95,6 +104,8 @@ export default function AppShell({
   esOwner = false,
   usuario,
   onMiCuenta,
+  onJornada,
+  onAsistencia,
   onLogout,
   onLockRequest,
   onSearch,
@@ -102,6 +113,12 @@ export default function AppShell({
   breadcrumb,
   backTo,
   pageTabs,
+  // Secciones de un solo destino cuyas pestañas de página van al submenú lateral
+  // (Finanzas › Caja · Gastos…): `{ [idSeccion]: [[idPestaña, etiqueta]] }`.
+  subseccionesLaterales,
+  // Pantallas de trabajo (Vender › Nueva venta): las pestañas del grupo van
+  // como control segmentado en la fila del título para ganar alto.
+  tabsEnTitulo = false,
   perfilEmpresa,
   roleLabel = 'Vendedor',
   notificacionesActivas = false,
@@ -141,6 +158,7 @@ export default function AppShell({
     demo: esDemo && notificacionesActivas,
   })
   const [notificacionesAbiertas, setNotificacionesAbiertas] = useState(false)
+  usePendientesAprobacion({ rol: usuarioActual?.role, esDemo, activo: Boolean(usuarioActual?.id) })
   const enLinea = useOnlineStatus()
   // A1 (#279): si el dispositivo ya autorizó los avisos, se re-registra la
   // suscripción al arrancar (el endpoint puede cambiar). No pide permiso.
@@ -328,7 +346,7 @@ export default function AppShell({
     ? undefined
     : profileDestinations.find(([id]) => id === 'equipo')
   const helpDestination = profileDestinations.find(([id]) => id === 'ayuda')
-  const sectionButton = (section, { children: label, ...extra } = {}) => (
+  const sectionButton = (section, { children: label, pendientes = 0, ...extra } = {}) => (
     <button
       key={section.id}
       type="button"
@@ -343,21 +361,168 @@ export default function AppShell({
         className={cn('h-[18px] w-[18px] shrink-0', currentId === section.id && 'text-fono-light')}
       />
       {label}
+      {infoBadge({ badge: pendientes }) && (
+        // Con el menú plegado el contador va como globito sobre la esquina del
+        // ícono: si ocupara lugar, ese ícono quedaría corrido respecto del resto.
+        <span data-testid="menu-badge-pendientes" aria-label={infoBadge({ badge: pendientes }).etiqueta} className={cn('inline-grid min-w-5 place-items-center rounded-full bg-warn/20 px-1.5 text-[11px] font-bold tabular-nums text-warn', collapsed ? 'absolute right-0 top-0 h-4 min-w-4 bg-warn px-1 text-[10px] text-ink' : 'ml-auto')}>{infoBadge({ badge: pendientes }).texto}</span>
+      )}
     </button>
   )
 
-  const botonLateral = section =>
+  const botonLateral = (section, { conDesplegable = false } = {}) =>
     sectionButton(section, {
       className: cn(
-        'flex min-h-11 shrink-0 items-center gap-3 rounded-lg px-3 text-left text-mute hover:bg-ink-700 hover:text-fore',
-        collapsed ? 'w-11 justify-center px-0' : 'lg:min-h-9',
-        currentId === section.id && 'bg-ink-700 font-semibold text-fore',
+        // Las secciones se leen como títulos del menú: más peso y más contraste
+        // que sus páginas (que van en gris, más chicas y con sangría).
+        'flex min-h-11 shrink-0 items-center gap-3 rounded-lg px-3 text-left text-[14px] font-semibold text-fore/80 hover:bg-ink-700 hover:text-fore',
+        collapsed ? 'relative w-11 justify-center px-0' : 'lg:min-h-9',
+        conDesplegable && 'min-w-0 flex-1',
+        currentId === section.id && 'bg-ink-700 text-fore',
       ),
       children: !collapsed && section.label,
+      pendientes: section.id === 'pedidos' ? badgesPestanas[claveBadge('pedidos', 'autorizaciones')] : 0,
     })
 
-  const groupTabs = pageTabs ? null : contextGroups.length > 1 ? contextGroups : null
-  const tabsNode = pageTabs ? (
+  // Menú lateral en acordeón (escritorio, menú expandido): una sección con más
+  // de un grupo despliega sus grupos debajo y el grupo activo, sus vistas
+  // (Inicio › Reportes › Ventas del día…). La fila de la sección sigue
+  // navegando; el chevrón solo abre o cierra. Entrar a otra sección deja
+  // desplegada solo esa. Configuración no se toca: tiene su propio menú.
+  const [desplegadas, setDesplegadas] = useState({ seccion: currentId, ids: currentId ? [currentId] : [] })
+  if (desplegadas.seccion !== currentId)
+    setDesplegadas({ seccion: currentId, ids: currentId ? [currentId] : [] })
+  const alternarSeccion = id =>
+    setDesplegadas(actual => ({
+      ...actual,
+      ids: actual.ids.includes(id) ? actual.ids.filter(abierta => abierta !== id) : [...actual.ids, id],
+    }))
+  // Vistas del grupo activo: las pestañas de la propia página (Análisis) o el
+  // segundo nivel del grupo (Precios: Listas · Lista por modelo…).
+  const subpaginas = pageTabs ? pageTabs.items.map(([id, label]) => ({ id, label })) : segments
+  const subpaginaActiva = pageTabs ? pageTabs.value : active
+  const abrirSubpagina = id => (pageTabs ? pageTabs.onChange(id) : navegar(id))
+  // Las entradas del submenú son destinos (role="link"): no compiten por nombre
+  // con los botones de sección («Pedidos» › «Pedidos») y la sección conserva
+  // el único aria-current="page" del menú; la entrada activa lleva "true".
+  const entradaLateral = ({ id, label, badge, activa, nivel, onClick }) => {
+    const info = infoBadge({ badge })
+    return (
+      <button
+        type="button"
+        role="link"
+        data-shell-sub={id}
+        aria-current={activa ? 'true' : undefined}
+        aria-label={info ? `${label}, ${info.etiqueta}` : undefined}
+        title={label}
+        onClick={onClick}
+        className={cn(
+          'relative flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left hover:bg-ink-700 hover:text-fore',
+          nivel === 1 ? 'min-h-11 text-[13px] lg:min-h-8' : 'min-h-11 text-xs lg:min-h-7',
+          activa
+            ? "font-medium text-fore before:absolute before:inset-y-1.5 before:-left-[9px] before:w-0.5 before:rounded-full before:bg-fono before:content-['']"
+            : 'text-mute',
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {info && (
+          <span aria-hidden className="inline-grid min-w-5 place-items-center rounded-full bg-warn/20 px-1.5 text-[11px] font-bold tabular-nums text-warn">
+            {info.texto}
+          </span>
+        )}
+      </button>
+    )
+  }
+  const seccionLateral = section => {
+    const propias = collapsed ? null : subseccionesLaterales?.[section.id]
+    const grupos = propias?.length > 1
+      ? propias.map(([id, label]) => ({ id, label, items: [[id, label]], propia: true }))
+      : section.id === 'configuracion' || collapsed ? [] : shellContextGroups(section)
+    if (grupos.length < 2) return botonLateral(section)
+    const abierta = desplegadas.ids.includes(section.id)
+    const panelId = `shell-submenu-${section.id}`
+    return (
+      <div key={section.id} data-shell-acordeon={section.id} className="flex shrink-0 flex-col">
+        {/* Fila y chevrón lado a lado (sin superponerse): el fondo de la sección
+            activa va en la fila contenedora para que se lea como un solo bloque. */}
+        <div className={cn('flex items-center rounded-lg', currentId === section.id && 'bg-ink-700')}>
+          {botonLateral(section, { conDesplegable: true })}
+          <button
+            type="button"
+            data-testid={`shell-desplegar-${section.id}`}
+            aria-label={`Submenú de ${section.label}`}
+            title={abierta ? `Ocultar ${section.label}` : `Mostrar ${section.label}`}
+            aria-expanded={abierta}
+            aria-controls={abierta ? panelId : undefined}
+            onClick={() => alternarSeccion(section.id)}
+            className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-mute hover:bg-ink-700 hover:text-fore"
+          >
+            <Icon name="chevron" className={cn('h-3.5 w-3.5 transition-transform motion-reduce:transition-none', !abierta && '-rotate-90')} />
+          </button>
+        </div>
+        {abierta && (
+          <ul
+            id={panelId}
+            aria-label={`Páginas de ${section.label}`}
+            className="ml-[21px] mt-0.5 mb-1 flex flex-col gap-0.5 border-l border-ink-600 pl-2"
+          >
+            {grupos.map(group => {
+              const grupoActivo = currentId === section.id && (group.propia ? subpaginaActiva === group.id : currentGroup?.id === group.id)
+              return (
+                <li key={group.id} className="flex min-w-0 flex-col">
+                  {entradaLateral({
+                    id: group.id,
+                    label: group.label,
+                    badge: badgesPestanas[claveBadge(section.id, group.id)],
+                    activa: grupoActivo,
+                    nivel: 1,
+                    onClick: () => navegar(group.items[0][0]),
+                  })}
+                  {grupoActivo && !group.propia && subpaginas.length > 1 && (
+                    <ul
+                      aria-label={`Vistas de ${group.label}`}
+                      className="mb-0.5 ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-ink-600 pl-2"
+                    >
+                      {subpaginas.map(pagina => (
+                        <li key={pagina.id} className="min-w-0">
+                          {entradaLateral({
+                            id: pagina.id,
+                            label: pagina.label,
+                            activa: subpaginaActiva === pagina.id,
+                            nivel: 2,
+                            onClick: () => abrirSubpagina(pagina.id),
+                          })}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+    )
+  }
+
+  // Pestañas de contexto (nivel 1) y las de la propia página (Inicio › Reportes
+  // trae las suyas): cuando hay las dos van en UNA fila, con las de la página en
+  // el lugar de su grupo (Resumen · Reportes · Ventas del día … · Operaciones).
+  const groupTabs = contextGroups.length > 1 ? contextGroups : null
+  const itemsContexto = groupTabs
+    ? groupTabs.map(group => ({ ...group, badge: badgesPestanas[claveBadge(currentSection.id, group.id)], badgeLabel: 'pendientes' }))
+    : null
+  const fusionadas = groupTabs && pageTabs
+    ? itemsContexto.flatMap(group => (group.items.some(([id]) => id === active) ? pageTabs.items.map(([id, label]) => ({ id, label })) : [group]))
+    : null
+  const tabsNode = fusionadas ? (
+    <SectionTabs
+      testId="shell-contexto"
+      label={pageTabs.label}
+      items={fusionadas}
+      value={pageTabs.value}
+      onChange={id => (pageTabs.items.some(([tabId]) => tabId === id) ? pageTabs.onChange(id) : navegar(contextGroups.find(group => group.id === id).items[0][0]))}
+    />
+  ) : pageTabs ? (
     <SectionTabs
       testId="shell-pestanas"
       label={pageTabs.label}
@@ -369,11 +534,20 @@ export default function AppShell({
     <SectionTabs
       testId="shell-contexto"
       label={`Secciones de ${currentSection.label}`}
-      items={groupTabs.map(group => ({ ...group, badge: badgesPestanas[claveBadge(currentSection.id, group.id)], badgeLabel: 'pendientes' }))}
+      items={itemsContexto}
       value={currentGroup?.id}
       onChange={id => navegar(contextGroups.find(group => group.id === id).items[0][0])}
+      variant={tabsEnTitulo && !angosta ? 'segmented' : undefined}
+      className={tabsEnTitulo && !angosta ? 'shell-tabs-titulo' : undefined}
     />
   ) : null
+  // Solo en escritorio y sin pestañas propias de la página: en celular la fila
+  // de pestañas sigue debajo (el H1 queda para lectores de pantalla).
+  const tabsJuntoAlTitulo = tabsEnTitulo && !angosta && !pageTabs && Boolean(groupTabs)
+  // La sección actual ya muestra sus páginas en el acordeón del menú lateral.
+  const submenuLateral = !collapsed && Boolean(currentSection) && (
+    subseccionesLaterales?.[currentId]?.length > 1 || (currentId !== 'configuracion' && contextGroups.length > 1)
+  )
   const enToolbar = segmentosEnToolbar(currentGroup)
   const segmentsNode =
     segments.length > 1 ? (
@@ -431,8 +605,10 @@ export default function AppShell({
         </div>
         {searchButton()}
         <nav aria-label="Navegación principal" className={cn('flex min-h-0 flex-1 flex-col', collapsed && 'w-full items-center')}>
-          <div className={cn('flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto', collapsed && 'w-full items-center')}>
-            {sections.filter(section => section.id !== 'configuracion').map(section => botonLateral(section))}
+          {/* Scroll propio intencional: el menú lateral es fijo al alto de la
+              pantalla y, con el acordeón de una sección abierto, puede no entrar. */}
+          <div data-scroll-ok className={cn('flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto', collapsed && 'w-full items-center')}>
+            {sections.filter(section => section.id !== 'configuracion').map(section => seccionLateral(section))}
           </div>
           {/* Configuración va abajo, separada: ahí se cambian ajustes, no se opera. */}
           {sections.filter(section => section.id === 'configuracion').map(section => (
@@ -475,7 +651,11 @@ export default function AppShell({
           {configMenu}
         </aside>
       )}
-      <div className="shell-body flex min-w-0 flex-1 flex-col" data-registro={recordActivo ? '1' : undefined}>
+      <div
+        className="shell-body flex min-w-0 flex-1 flex-col"
+        data-registro={recordActivo ? '1' : undefined}
+        data-config-route={currentId === 'configuracion' ? '1' : undefined}
+      >
         <header
           data-testid="shell-mobile-header"
           className="sticky top-0 z-20 border-b border-ink-600 bg-ink pt-safe lg:hidden"
@@ -483,7 +663,7 @@ export default function AppShell({
           <div className="flex h-14 min-w-0 items-center gap-1 px-3 max-[359px]:gap-0 max-[359px]:px-1">
             {esDemo && stockCompacto ? <button type="button" aria-label="Modo demo: cómo funciona" onClick={() => setComoFunciona(true)} className="min-h-11 min-w-11 text-[11px] font-semibold text-fore">Demo</button> : (
               <>
-                <ThemeLogo data-testid="shell-mobile-brand" className="hidden h-6 w-[74px] shrink-0 min-[380px]:block" />
+                <ThemeLogo data-testid="shell-mobile-brand" className="hidden h-6 w-[74px] shrink-0 min-[380px]:block" variante="dark" />
                 <img data-testid="shell-mobile-brand-icon" src="/mobos-icon.svg" alt="MobOS" className="block h-7 w-7 shrink-0 min-[380px]:hidden" />
               </>
             )}
@@ -505,12 +685,14 @@ export default function AppShell({
         <PageHeader
           title={title}
           subtitle={subtitle}
-          actions={headerActions}
-          aviso={esDemo && !(stockCompacto && angosta) ? <DemoBanner angosta={angosta} onComoFunciona={() => setComoFunciona(true)} onSalir={onLogout} /> : null}
+          // En celular con Stock compacto «Ver como» queda en el menú de perfil: solo, ocuparía una fila entera.
+          actions={headerActions || (esDemo && !(stockCompacto && angosta)) ? <>{headerActions}{esDemo && !(stockCompacto && angosta) && <DemoVerComo entrarDemo={entrarDemo} />}</> : null}
+          aviso={esDemo && !enConfigMenu && !(stockCompacto && angosta) ? <DemoBanner angosta={angosta} onComoFunciona={() => setComoFunciona(true)} onSalir={onLogout} /> : null}
           backTo={backTo}
           breadcrumb={breadcrumbs.join(' / ')}
           record={recordActivo}
           recordRef={setRecordSlot}
+          tituloExtra={tabsJuntoAlTitulo ? tabsNode : null}
           utilities={
             <>
               <SelectorEmpresa control={cambioEmpresa} className="shell-header-selector shrink-0" />
@@ -522,8 +704,15 @@ export default function AppShell({
             </>
           }
         >
-          {tabsNode}
-          {!enToolbar && segmentsNode}
+          {/* Con el submenú lateral desplegable (escritorio, menú expandido) las
+              pestañas repetirían el mismo menú: quedan solo en celular y con el
+              menú plegado. Vender conserva su selector en la fila del título. */}
+          {!tabsJuntoAlTitulo && tabsNode && (
+            <div data-testid="shell-pestanas-header" className={cn(submenuLateral && 'lg:hidden')}>{tabsNode}</div>
+          )}
+          {!enToolbar && segmentsNode && (
+            <div className={cn(submenuLateral && 'lg:hidden')}>{segmentsNode}</div>
+          )}
         </PageHeader>
         {esDemo && avisoGuiaDemo && (
           <div role="status" data-testid="demo-guia-aviso" className="mx-4 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-info/30 bg-info/10 px-3 py-1.5 text-xs text-fore md:mx-6">
@@ -623,6 +812,7 @@ export default function AppShell({
               <SelectorEmpresa control={cambioEmpresa} variante="lista" alElegir={() => setProfileOpen(false)} />
             </div>
           )}
+          {esDemo && <DemoVerComoLista entrarDemo={entrarDemo} alElegir={() => setProfileOpen(false)} />}
           {onMiCuenta && (
             <button
               type="button"
@@ -633,6 +823,30 @@ export default function AppShell({
               }}
             >
               Mi perfil
+            </button>
+          )}
+          {onJornada && (
+            <button
+              type="button"
+              className="min-h-11 text-left"
+              onClick={() => {
+                setProfileOpen(false)
+                onJornada()
+              }}
+            >
+              Mi jornada
+            </button>
+          )}
+          {onAsistencia && (
+            <button
+              type="button"
+              className="min-h-11 text-left"
+              onClick={() => {
+                setProfileOpen(false)
+                onAsistencia()
+              }}
+            >
+              Asistencia del equipo
             </button>
           )}
           {profileDestinations.map(([id, label]) => (

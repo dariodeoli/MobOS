@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { ensureCobro } from '../helpers/ensure-cobro.js'
+import { entrarDemoComo } from '../helpers/demo.js'
 
 // Crédito sobre el límite y entrega (demo frontend-only, sin backend):
 //  · una venta a crédito que supera el crédito del cliente (o de un cliente sin
@@ -17,7 +19,7 @@ async function entrar(page, rol) {
   await page.route(/https:\/\//, route => route.abort())
   await page.addInitScript(() => sessionStorage.setItem('mobos:demo-guia-vista', '1'))
   await page.goto('/demo', { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: `Entrar como ${rol}`, exact: true }).click()
+  await entrarDemoComo(page, rol)
   await expect(page.getByTestId('shell')).toBeVisible()
   await page.getByTestId('shell-lateral').getByRole('navigation', { name: 'Navegación principal', exact: true }).getByRole('button', { name: 'Vender', exact: true }).click()
   await expect(page.getByTestId('pos-bloque-productos')).toBeVisible()
@@ -38,6 +40,7 @@ async function agregarProducto(page) {
   expect(producto, 'el demo tiene un producto simple con stock').not.toBeNull()
   await page.getByPlaceholder('Buscar producto…').fill(producto.nombre)
   await page.locator('.pos-product-card', { hasText: producto.nombre }).first().click()
+  await ensureCobro(page)
   return producto
 }
 

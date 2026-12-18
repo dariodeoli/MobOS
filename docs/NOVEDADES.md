@@ -11,6 +11,212 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.253 — 2026-12-02
+
+- **Equipo:** llegó **Asistencia**. Cada persona marca su entrada y su salida del día con una foto desde el celular; la hora la pone el sistema y avisa si llegó tarde o se fue antes. Se marca desde «Mi jornada», en el menú del perfil.
+- **Equipo:** el dueño ve en **Configuración → Asistencia** el día con las fotos, el resumen del mes (días trabajados, retrasos y minutos, salidas anticipadas) y arma los horarios por sucursal o por persona. Puede exigir que la marca sea solo desde adentro del local y que lleve foto.
+- **Ventas:** el carrito de la computadora quedó más claro: fotos de producto más grandes, el botón «Quitar» con su palabra en vez de un tachito, y «Cobrar» en el verde de la marca, más grande y con flecha.
+- **Otros:** la página de inicio pública (la landing) se ve más moderna y limpia: colores más fríos y nítidos, más profundidad en las ventanas de producto y la ficha de verificación de IMEI, y botones más pulidos. Mismas secciones y la misma demo de IMEI.
+
+## v1.0.252 — 2026-11-11
+
+- **Inventario:** en la ficha de un accesorio (o cualquier producto sin IMEI) hay un botón «Sumar stock»: escribís cuántas unidades entran y queda anotado en el historial del producto.
+- **Ventas:** el carrito de la computadora muestra la foto de cada producto y el tacho para quitarlo está siempre a la vista.
+- **Ventas:** al abrir el detalle de una línea, el «Gs.» del precio ya no se encima sobre el total.
+- **Ventas:** el botón de la cámara para escanear el IMEI ya no aparece vacío.
+
+## v1.0.251 — 2026-11-06
+
+- **Otros:** en el celular (web y app), las ventanas ya no se pegan a los bordes: flotan con aire arriba y a los costados. El cobro sigue ocupando toda la pantalla.
+- **Otros:** las pestañas como «Todas / Pagadas / Pendientes / Envíos» se leen completas y bajan a un segundo renglón si no entran.
+- **Otros:** los nombres largos de productos y proveedores se leen en dos renglones en vez de cortarse con «…».
+- **Reportes:** la vista previa del resumen para imprimir ya no pisa los montos en el celular.
+
+## v1.0.250 — 2026-11-04
+
+- **Ventas:** en el carrito, el campo Cliente tiene una X para vaciarlo o quitar el cliente con un toque.
+- **Otros:** en la app de iPhone, las ventanas como Cliente quedan arriba del teclado (arreglo del caso que seguía tapado).
+- **Otros:** el ingreso con PIN tiene teclas y círculos más grandes en los celulares actuales.
+
+## v1.0.249 — 2026-11-04
+
+- **Otros:** en la app de iPhone, «Continuar con Google» vuelve a funcionar también para quien ya había entrado antes con Google.
+- **Otros:** en la app de iPhone, las ventanas (cliente, cobro y demás) suben arriba del teclado y ya no quedan tapadas.
+- **Otros:** en la app de iPhone, el ingreso con PIN ocupa toda la pantalla, con números grandes y una entrada animada.
+
+## v1.0.248 — 2026-11-03
+
+- **Otros:** el menú del dueño arranca con Inicio, Pedidos, Stock y Clientes; después siguen Vender, Taller, Finanzas y Configuración.
+- **Otros:** en el celular, la barra de abajo del dueño muestra Inicio, Pedidos, Stock y Vender; Clientes y el resto quedan en «Más». Vendedores y cajeros siguen viendo Vender primero.
+- **Inventario:** la lista de precios y el comparador traen todos los iPhone hasta el 17 Pro Max: el modelo se busca en vez de escribirse, y la capacidad y el color se eligen según el modelo (también en las fotos del comparador).
+- **Inventario:** todos los campos de precio en guaraníes y dólares aceptan solo números y muestran los puntos de miles.
+
+## v1.0.247 — 2026-11-02
+
+- **Equipo:** nuevo rol «Compras» para quien se encarga de comprar: entra directo a Abastecimiento y ve solo las pantallas de compras, preparación, lotes, recepción y métricas.
+- **Abastecimiento:** el aviso de venta sin stock ahora le llega al dueño y a las personas con rol Compras de esa sucursal (el gerente ya no lo recibe porque no abre esa pantalla).
+- **Abastecimiento:** cada mañana, quien compra recibe un resumen: cuántas ventas sin stock quedan por comprar y cuántas ya pasaron la fecha prometida.
+
+## v1.0.246 — 2026-11-02
+
+- **Abastecimiento:** cuando se vende algo sin stock, a quien compra (dueño o gerente de la sucursal) le llega un aviso al celular: «Hay que comprar …», con la fecha prometida.
+- **Abastecimiento:** la campanita muestra cada venta sin stock pendiente de compra; tocándola se abre directo la lista «Ventas sin stock».
+- **Ventas:** la fecha que el vendedor promete en un pedido especial ahora se guarda en el pedido y ordena las compras por urgencia.
+
+## v1.0.245 — 2026-10-28
+
+- **Inventario:** en el celular, Modo taller (Stock › Taller) entra completo en pantalla: se ven el modelo y los botones Verificar y Etiqueta, y el buscador tiene su propio renglón.
+- **Otros:** en el celular, la lista de precios del Centro de Control muestra el modelo arriba y debajo el estado, el precio y el botón de borrar, sin partir el nombre.
+- **Ventas:** si un vendedor vuelve con «atrás» a una pantalla que no le corresponde (por ejemplo Garantías), la app lo lleva a Vender en lugar de quedar en blanco.
+
+## v1.0.244 — 2026-10-28
+
+- **Pedidos:** en Taller desde el celular, «Nueva orden» queda como un botón «+» junto a la búsqueda: la lista de órdenes arranca más arriba.
+- **Pedidos:** en el detalle de un pedido, título, estado y botones entran en una sola fila también en pantallas medianas.
+- **Otros:** el centro de control de plataforma ya no manda al login de forma intermitente al entrar.
+
+## v1.0.243 — 2026-10-28
+
+- **Otros:** en la computadora, cada sección muestra sus páginas en el menú lateral y ya no se repiten como pestañas arriba. En el celular y con el menú plegado, las pestañas siguen como antes.
+- **Finanzas:** Caja, Gastos, Bancos y el resto se abren directamente desde el menú lateral, igual que Inicio.
+- **Otros:** los títulos de sección del menú se distinguen más de sus páginas, y la flecha para desplegar ya no se encima con el nombre.
+- **Pedidos:** Taller muestra siempre el selector Todo · Tablero · Servicio · Garantías para cambiar de vista sin perderse.
+
+## v1.0.242 — 2026-10-27
+
+- **Otros:** Módulos tiene un diseño nuevo: tarjetas agrupadas, con ilustraciones animadas y un interruptor para activar o desactivar cada módulo.
+- **Otros:** en la demo, Configuración ya viene cargada: datos fiscales, sucursales, invitaciones y preferencias de ejemplo.
+- **Otros:** la Zona de peligro (archivar o eliminar la empresa) pasó al final de Mi cuenta, en rojo; el campo de contraseña ocupa todo el ancho.
+- **Otros:** la ventana «Contacto de la tienda» muestra los campos en una sola columna, con Cancelar y Guardar siempre al pie.
+- **Otros:** con el menú lateral plegado, los contadores aparecen como globito sobre el ícono y los íconos ya no se corren.
+
+## v1.0.241 — 2026-10-27
+
+Primera publicación desde v1.0.240: incluye también todo lo anotado más abajo
+(venta sin stock, demo, app de iPhone y las secciones v1.0.241 a v1.0.243), que
+no había llegado a producción.
+
+- **Otros:** la app tiene un diseño nuevo en todas las pantallas y en la página de inicio: menú lateral oscuro, fondo gris claro y un solo color de acento. Las secciones del menú se abren y cierran como acordeón (Configuración queda igual).
+- **Ventas:** Vender es ahora un espacio de trabajo con el catálogo a la izquierda y el ticket a la derecha; «Nueva venta | Trade-In» está en la fila del título y «Cobrar» queda siempre a la vista.
+- **Ventas:** en la demo, el ticket cobra el mismo precio de lista que muestra el catálogo; en el celular los buscadores de Vender ya no hacen zoom en iPhone.
+- **Clientes · Inventario · Pedidos:** los menús «…» de las listas se ven y se pueden tocar también en la última fila.
+- **Otros:** la página de inicio tiene todos sus textos legibles y el menú lateral se puede desplazar cuando una sección tiene muchas opciones.
+
+### Venta sin stock
+- Por comprar muestra cada venta sin stock paso a paso: comprar, cargar costo, pagar, recibir y avisar al cliente, con una sola acción por fila.
+- El costo cargado después llega a la venta original: la ganancia cuenta en la fecha de la venta.
+- Marcar pagado eligiendo la cuenta registra la salida de plata una sola vez; sin permiso de Finanzas queda «ya pagado» y Finanzas asigna la cuenta.
+- El cliente ve «Sobre pedido · llega aprox.», «En camino» y «Listo para retirar» en su pedido y en la reimpresión.
+
+### Demo y uso diario
+- La demo permite hacer todo: vender, mover stock, activar o desactivar, sin guardar nada al salir.
+- Los popups ocupan menos espacio y el campo que se está llenando queda arriba del teclado.
+- Las filas de los formularios quedan alineadas en todas las pantallas.
+### App de iPhone
+- La app de iPhone y la web móvil se ven y se comportan igual en las pantallas principales.
+- Las fuentes viajan dentro de la app: se ve igual aunque no haya internet.
+- Abrir un pedido ya no abre el teclado ni salta hasta los comentarios.
+- Los campos de texto en el celular ya no hacen zoom al tocarlos.
+
+### Clientes y venta sin stock
+- Si escribís las etiquetas de un cliente antes de que cargue su ficha, lo escrito ya no se pierde.
+- En la demo, el enlace público de un pedido sobre pedido muestra «Estado de tu pedido».
+- Dos líneas del mismo producto sin stock generan cada una su compra pendiente en «Por comprar».
+- Los montos grandes en la fila de pago se ven completos y el detalle del pedido en el celular ya no se corta por la derecha.
+## v1.0.243 — 2026-10-23
+
+- **Clientes:** cada cliente muestra su historial completo con totales (gastado, ticket promedio, última compra); cada IMEI dice a quién se compró, a quién se vendió y cuánto se ganó; proveedor y vendedor con su resumen. Nombres desde RUC/CI como «Nombres Apellidos» en toda la app y nombre de fantasía para empresas y proveedores.
+- **Pedidos:** detalle estilo Shopify: «Imprimir» recuerda el formato de cada usuario, tarjeta de pago con «Cobrar» y aviso de pago, comentarios internos del equipo, notas editables y cambiar o quitar el cliente.
+- **Ventas:** foto del comprobante desde el cobro del POS; el IMEI elegido queda apartado 5 minutos sin elegir cliente.
+- **Impresión:** etiqueta de envío 10 × 15 cm (tamaño Mercado Libre) desde Delivery y el pedido, con QR y código de barras.
+- **Otros:** Trade-In con catálogo Apple, valores de toma por modelo y capacidad, edición masiva, cotizador y cotización con el equipo del cliente y el faltante; pulido visual (botón principal verde, estados con el mismo color, fechas claras).
+
+## v1.0.242 — 2026-10-22
+
+- **Otros:** la app de iPhone muestra lo mismo que la web (Stock, Compras, Taller, Finanzas, Análisis, Inicio) según los módulos de cada empresa; sin alta de tienda ni planes dentro de la app por reglas de Apple.
+- **Otros:** el ingreso con Google en la app de iPhone vuelve a funcionar.
+- **Otros:** la pantalla de código es más grande y animada; con un correo compartido de la empresa, cada vendedor entra con su código y el sistema lo reconoce («Hola, Nombre»).
+- **Impresión:** los QR de comprobantes, seguimiento, cotizaciones y etiquetas llevan el logo de la tienda en el centro.
+
+## v1.0.241 — 2026-10-21
+
+- **Ventas:** el POS tiene diseño nuevo: catálogo y ticket lado a lado con el total y «Cobrar» siempre a la vista, y un «Falta cobrar» grande que baja con cada pago. En el celular, el cobro y la venta registrada se ven más claros, con el vuelto grande.
+- **Pedidos y Clientes:** listados con una sola barra (búsqueda, pestañas de estado, orden), página de pedido y de cliente al estilo Shopify con columna lateral y flechas anterior/siguiente.
+- **Inventario e Inicio:** Productos y Stock con barra única y ficha con lateral; Inicio saluda y ofrece accesos grandes a Vender, Pedidos, Clientes y Stock.
+- **Impresión:** comprobantes, cotizaciones, remitos, etiquetas y los correos al cliente comparten el encabezado y pie del comprobante premium.
+- **Otros:** landing y Configuración rediseñadas con animaciones suaves (se apagan si el equipo pide menos movimiento), teclado de PIN grande como en iPhone, popups iguales en toda la app y una Biblioteca interna de componentes para el dueño.
+
+- **Rediseño, segunda parte:** Finanzas, Análisis, Cotizaciones, Precios, Compras, Recepción, Delivery, Taller y Garantías tienen el mismo diseño; todas las ventanas usan el mismo marco (X roja, botones abajo, hoja desde abajo en el celular, aviso antes de descartar cambios).
+- **Inicio:** Operaciones se abre dentro de la app, sin recargar ni perder el menú.
+- **Clientes:** en la venta, escribir una cédula o RUC nuevo y apretar Enter trae el nombre («Nombres Apellidos») y abre el alta ya rellena.
+- **Portal del cliente:** pedido, cotización, garantía e informe con el estilo del comprobante premium.
+- **Demo:** se entra como Dueño o Vendedor y se cambia de rol con «Ver como»; todas las pantallas tienen datos y funcionan.
+
+## v1.0.241 — 2026-10-22
+
+- **Otros:** Configuración › Módulos: cada negocio activa lo que usa (Taller, Delivery, Mayoristas, Venta a crédito, Inventario por unidades, Venta sin stock, Impresión Pro y más). El menú queda en 7 secciones y Configuración en 9 grupos. Los negocios existentes conservan todo lo que ya usaban.
+- **Otros:** aspecto nuevo en toda la app: tarjetas con sombra suave, listas sin grilla, modo oscuro de verdad; Finanzas, Compras, Análisis, Comisiones y Promociones rediseñadas a fondo.
+- **Ventas:** el POS ocupa toda la pantalla, permite ver el catálogo en lista o cuadrícula, muestra el stock por condición y el cobro se divide con toques (Saldo, Mitad, Recibido). Volver a productos y Nueva venta siempre a la vista.
+- **Finanzas:** verificación de pagos por PIX, USDT y transferencia con comprobante (Autorizaciones › Pagos y Finanzas › Verificación del día, con diferencias). Nadie aprueba su propio cobro y el pedido no se entrega con un pago en verificación. Venta a crédito con tolerancia sobre el límite y fecha de cobro.
+- **Clientes:** consulta de RUC directa sin confirmación; solo gerencia cambia límite de crédito, plazo o tipo mayorista. Mensajes listos por WhatsApp y correo en cada estado e Impresión Pro con galería de diseños.
+- **Otros:** demo completa con historia de 4 meses, datos siempre en hoy/ayer/semana/mes, QR de seguimiento que abre en cualquier celular y entrada como Dueño o Vendedor con «Ver como».
+
+## v1.0.240 — 2026-10-21
+
+- **Inventario:** un IMEI incompleto o con dígito de control incorrecto muestra un aviso y no devuelve consultas ajenas a ese filtro; la ficha valida antes de buscar el historial.
+- **Ventas:** el catálogo muestra el precio aplicable a una unidad, su lista de origen y el stock disponible por sucursal. Al cambiar de cliente se actualiza la referencia; elegir variantes y cobrar conserva el cálculo de la venta.
+- **Demo:** la auditoría de una caja y su saldo esperado consideran las ventas del operador que abrió ese turno; las consultas generales conservan todos los operadores.
+- **Conexiones IA:** se incorpora la base para autorizar consultas y cambios mediante conectores, con permisos de la empresa, propuesta previa y confirmación. Permanece desactivada hasta configurar y verificar los clientes externos y el mantenimiento; todavía no se habilitan conexiones reales de Claude ni ChatGPT.
+
+## v1.0.239 — 2026-10-21
+
+- **Acceso:** los operadores que ingresaron por invitación pueden desbloquear su pantalla con su propio PIN. Un PIN equivocado permite reintentar conservando la venta; un acceso vencido o revocado pide volver a ingresar.
+- **Impresión:** los informes cerrados dejan de consultar el agente local. Si el agente se inicia después de un intento fallido, una nueva impresión vuelve a detectarlo de inmediato.
+- **Inventario:** administradores y gerentes autorizados pueden corregir modelo, capacidad y color del catálogo Apple desde la ficha de una unidad disponible, con confirmación explícita del alcance sobre todo el producto. Los comprobantes históricos conservan sus datos.
+
+## v1.0.238 — 2026-10-20
+
+- **Acceso:** al intentar desbloquear con una sesión de empresa ausente o vencida, el aviso indica cerrar sesión y volver a ingresar; los rechazos de PIN conservan su tratamiento separado.
+- **Clientes y proveedores:** la consulta de RUC admite respuestas con estado opcional, conserva la identidad fiscal y consulta al proveedor sin depender de sus cookies de sesión.
+
+## v1.0.237 — 2026-10-20
+
+- **Clientes:** la demo permite crear y conservar clientes durante la sesión demo; al cerrar su ficha, el foco vuelve a un control visible para continuar trabajando.
+- **Cobros:** las tarjetas de cuentas ordenan nombre, medio y estado para evitar que se superpongan en celulares.
+- **Demo:** el encabezado ocupa menos espacio y conserva accesibles el cambio de vista y las acciones principales.
+- **Compras:** los proveedores recién creados aparecen al abrir una compra sin recargar; sus fichas priorizan RUC y teléfono, incluso con ciudades largas.
+- **Selectores:** las fichas de clientes y proveedores se adaptan a pantallas angostas y permiten cambiar o quitar la selección sin perder el foco.
+
+## v1.0.236 — 2026-10-20
+
+- **Ventas:** la venta rápida conserva espacio para catálogo, carrito y cobro; la ficha del cliente permite editar el nombre visible sin mezclarlo con su identidad fiscal.
+- **Clientes:** la búsqueda y la selección de clientes invalidan respuestas tardías; elegir un borrador o cliente no puede cambiar la ficha por una coincidencia de homónimos.
+- **Cobros:** las cuentas de cobro se seleccionan explícitamente y cada pago conserva su cuenta, importe y estado.
+- **Fiscal:** el POS conserva nombre oficial, RUC/CI y dirección fiscal mientras permite un nombre visible para el mostrador, con confirmación y reintento controlado.
+- **Responsive:** la experiencia de cobro y los diálogos de cliente fueron revisados en mobile y desktop, claro y oscuro.
+
+## v1.0.235 — 2026-10-20
+
+- **Demo y finanzas:** la demostración presenta cuentas bancarias ficticias coherentes, datos RUC de ejemplo y valores que se conservan al volver a abrirla, sin mezclarlos con una empresa real.
+- **Configuración:** el espacio de trabajo de Configuración comienza más arriba y mantiene visibles sus secciones a 430 px, tablet y escritorio.
+- **Inventario:** SKU e identificadores largos se ajustan dentro de las filas; la selección del encabezado conserva un objetivo táctil cómodo sin empujar el listado.
+- **Landing:** las vistas de Delivery y Facturación futura se adaptan a celulares angostos sin cortar textos ni desbordar tarjetas.
+
+---
+
+## v1.0.234 — 2026-10-20
+
+- **Pedidos:** el encabezado de detalle alinea navegación, estado, impresión, comprobante, acciones y sucursal en una misma línea visual.
+- **Responsive:** los controles mantienen objetivos táctiles de 44 px y se reordenan en pantallas angostas sin overflow horizontal.
+- **Experiencia:** el encabezado compartido conserva la misma jerarquía en claro y oscuro, escritorio, tablet y celular.
+
+## v1.0.233 — 2026-10-20
+
+- **Ventas:** el POS mantiene visibles el catálogo, el carrito y el pie de cobro cuando se abren los detalles del cliente, con controles utilizables en escritorio y celular.
+- **Clientes:** la ficha evita guardados duplicados durante consultas RUC, confirmación y direcciones; los datos devueltos por el servidor conservan la identidad y las direcciones verificadas.
+- **Módulos y catálogo:** la tienda de módulos muestra previews persistentes y la navegación de configuración conserva sus accesos sin solapamientos.
+
+
 ## v1.0.232 — 2026-10-18
 
 - **Landing:** ahora incluye ejemplos visuales de siete áreas de MobOS, adaptados a celular, tablet y escritorio. Los datos son ficticios y se identifican como muestras para que no se confundan con la actividad de una tienda.

@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useBusquedaDiferida } from '@/hooks/useBusquedaDiferida'
 import { getProductos, refrescar } from '@/lib/storage'
 import { isDemoRuntime } from '@/lib/demoMode'
+import { demoStockAlerts } from '@/lib/demoInventory'
 import { api } from '@/lib/api/client'
 import { purchasesApi } from '@/lib/api/purchases'
 import { suppliersApi } from '@/lib/api/suppliers'
@@ -12,12 +13,17 @@ import { InsigniaProveedor } from '@/components/inventory/FichaUnidadBloques'
 import { leerProveedoresRecientes, recordarProveedorReciente } from '@/lib/proveedores'
 import SupplierCombobox from '@/components/shared/SupplierCombobox'
 import Toolbar from '@/components/shared/Toolbar'
+import ChipsFiltro from '@/components/ventas/ChipsFiltro'
+import '@/components/ventas/ventasF3.css'
+import '@/components/shared/gestionProfundo.css'
 import '@/components/stock/stockToque.css'
 import ResumenMetricas from '@/components/shared/ResumenMetricas'
 import { getPaymentAccounts } from '@/lib/paymentAccounts'
-import { loadDemoPurchases, createDemoPurchase, receiveDemoPurchase, updateDemoPurchaseCosts } from '@/lib/demoPurchases'
+import { loadDemoPurchases, createDemoPurchase, updateDemoPurchaseCosts } from '@/lib/demoPurchases'
 import { gs } from '@/utils/calculos'
-import { Aviso, Badge, BarraProgreso, Button, EmptyState, FormField, IconAction, Input, Label, Modal, MoneyInput, SaveActions, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import { Aviso, Badge, BarraProgreso, Button, EmptyState, FormField, IconAction, Input, Label, MoneyInput, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import { FormActions, SaveActions } from '@/components/shared/popupKit'
+import Popup from '@/components/shared/Popup'
 import VentanaDetalle from '@/components/shared/VentanaDetalle'
 import { useSesion } from '@/lib/sesion'
 import CityAutocomplete from '@/components/shared/CityAutocomplete'
@@ -44,7 +50,7 @@ const GRID_COMPRAS = 'grid min-w-[53.5rem] grid-cols-[minmax(8rem,1.4fr)_5rem_3r
 const fechaCompra = (value) => {
   const date = new Date(value)
   if (!value || Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleDateString('es-PY', { day: '2-digit', month: 'short' }).replace('.', '')
+  return date.toLocaleDateString('es-PY', { day: '2-digit', month: 'short' }).replace('.', '').replace('-', ' ')
 }
 // El vencimiento solo se pinta cuando apura: vencido o a 3 días. El resto es
 // una fecha más.
@@ -62,8 +68,8 @@ const vencimientoCompra = (purchase) => {
 // Estado visible de la orden: el backend solo completa `receivedAt` cuando la
 // recepción termina; mientras falte mercadería la orden queda en PARTIAL.
 const ESTADOS_COMPRA = {
-  DRAFT: { texto: 'Borrador', color: 'orange' },
-  PARTIAL: { texto: 'Parcial', color: 'blue' },
+  DRAFT: { texto: 'Borrador', color: 'slate' },
+  PARTIAL: { texto: 'Parcial', color: 'orange' },
   RECEIVED: { texto: 'Recibida', color: 'green' },
 }
 const estadoCompra = (purchase) => ESTADOS_COMPRA[purchase.status] || ESTADOS_COMPRA.DRAFT
@@ -79,6 +85,7 @@ const pendienteDeLinea = (purchase, item) => Math.max(0, Number(item?.quantity |
 const devueltoDeLinea = (devoluciones, purchase, item) => Number(devoluciones[`${purchase.id}:${item.id}`] || 0)
 const devolvibleDeLinea = (devoluciones, purchase, item) => Math.max(0, recibidoDeLinea(purchase, item) - devueltoDeLinea(devoluciones, purchase, item))
 import Cronologia from '@/components/shared/Cronologia'
+import { ResumenProveedor } from '@/components/shared/ResumenHistorial'
 import AttachmentList from '@/components/shared/AttachmentList'
 import { CELDA_DATO, CELDA_ENCABEZADO, CELDA_IDENTIDAD, ROTULO_SECCION } from '@/components/shared/tabla'
 import { GRILLA_DOS_COLUMNAS, GRILLA_DOS_COLUMNAS_COMPACTA, PIE_ACCIONES_REVERSO } from '@/components/shared/formulario'
@@ -87,7 +94,8 @@ const DEFAULT_PURCHASE_CREDIT_LIMIT_PYG = 5000000
 const totalOf = (lines, costs) => lines.reduce((total, line) => total + Number(line.quantity || 0) * Number(line.unitCostPyg || 0), 0) + Object.values(costs).reduce((total, value) => total + Number(value || 0), 0)
 const COST_FIELDS = [['shippingPyg', 'Flete'], ['customsPyg', 'Aduana'], ['insurancePyg', 'Seguro'], ['taxesPyg', 'Impuestos'], ['otherCostsPyg', 'Otros costos']]
 const SUPPLIER_FIELDS = [
-  ['name', 'Nombre'],
+  ['name', 'Nombre o razón social'],
+  ['tradeName', 'Nombre de fantasía (opcional)'],
   ['code', 'Abreviatura para stock (ej. MIAMI)'],
   ['document', 'Documento / RUC'],
   ['phone', 'Teléfono'],
@@ -142,6 +150,7 @@ export default function Compras() {
   const branchOptions = sucursales.length > 0 ? sucursales : (sucursal ? [sucursal] : [])
   const [purchases, setPurchases] = useState(demo ? loadDemoPurchases() : [])
   const [suppliers, setSuppliers] = useState([])
+  const [suppliersLoading, setSuppliersLoading] = useState(true)
   const [recientesProveedores, setRecientesProveedores] = useState(() => leerProveedoresRecientes(empresa?.id))
   const [supplierId, setSupplierId] = useState('')
   const [newSupplier, setNewSupplier] = useState({ name: '', countryCode: '+595', phone: '', city: '', department: '', address: '' })
@@ -181,15 +190,25 @@ export default function Compras() {
   const load = useCallback(async (search = filtroRef.current) => {
     setBusy(true); setError('')
     try {
-      // #307: en demo los proveedores también salen del store local (el
-      // adaptador de `suppliersApi` ya lo resuelve), así que Compras y el modal
-      // de Proveedores muestran la misma lista.
-      const [purchaseRows, supplierRows, accountRows] = await Promise.all([demo ? Promise.resolve(loadDemoPurchases()) : purchasesApi.list(search), suppliersApi.list(), getPaymentAccounts()])
-      setPurchases(purchaseRows); setSuppliers(Array.isArray(supplierRows) ? supplierRows : []); setAccounts(accountRows.filter(account => account.isActive))
+      const [purchaseRows, accountRows] = await Promise.all([demo ? Promise.resolve(loadDemoPurchases()) : purchasesApi.list(search), getPaymentAccounts()])
+      setPurchases(purchaseRows); setAccounts(accountRows.filter(account => account.isActive))
     }
     catch (err) { setError(err?.message || 'No se pudieron cargar las compras.') } finally { setBusy(false) }
   }, [demo])
   useEffect(() => { load(busqueda.trim()) }, [load, busqueda])
+  // El catálogo del selector tiene su propio ciclo: no espera a compras ni
+  // cuentas. Al abrir una compra, relee lo que pudo crearse desde otra vista.
+  // La lectura explícitamente fresca queda limitada a esta apertura; el API
+  // conserva su caché normal y la invalidación canónica de POST/PATCH.
+  useEffect(() => {
+    const controller = new AbortController()
+    setSuppliersLoading(true)
+    suppliersApi.list({ signal: controller.signal, ...(nuevaCompra ? { cacheMs: 0 } : {}) })
+      .then(rows => { if (!controller.signal.aborted) setSuppliers(Array.isArray(rows) ? rows : []) })
+      .catch(cause => { if (!controller.signal.aborted) setError(cause?.message || 'No se pudieron cargar los proveedores.') })
+      .finally(() => { if (!controller.signal.aborted) setSuppliersLoading(false) })
+    return () => controller.abort()
+  }, [nuevaCompra])
   // #259: sin historial propio, los últimos usados salen de las compras más
   // recientes (la primera vez en un dispositivo nuevo).
   useEffect(() => {
@@ -291,7 +310,7 @@ export default function Compras() {
   const totalDevolucionPyg = lineasDevolucion.reduce((sum, line) => sum + line.totalPyg, 0)
   // #323: recibir mercadería cierra con confirmación solo si el operador
   // cambió alguna cantidad respecto del pendiente precargado.
-  const recepcionSucio = !demo && Boolean(recepcionDe) && (recepcionDe.lines || []).some(item => String(recepcionCantidades[item.id] ?? '') !== String(pendienteDeLinea(recepcionDe, item)))
+  const recepcionSucio = Boolean(recepcionDe) && (recepcionDe.lines || []).some(item => String(recepcionCantidades[item.id] ?? '') !== String(pendienteDeLinea(recepcionDe, item)))
   // Error junto al campo de cada línea (enteros, nunca más que lo pendiente).
   const errorRecepcionDe = (item) => {
     const crudo = recepcionCantidades[item.id]
@@ -306,15 +325,6 @@ export default function Compras() {
     setError(''); setMessage(''); setAccionError('')
     setRecepcionDe(purchase)
     setRecepcionCantidades(Object.fromEntries((purchase.lines || []).map(item => [item.id, String(pendienteDeLinea(purchase, item))])))
-  }
-  async function recibirTodo(purchase) {
-    setBusy(true); setError(''); setAccionError('')
-    try {
-      if (demo) { receiveDemoPurchase(purchase.id); setPurchases(loadDemoPurchases()) }
-      else { await purchasesApi.receive(purchase.id); await load() }
-      setMessage('Compra recibida y stock actualizado.')
-      setRecepcionDe(null)
-    } catch (err) { setAccionError(err?.message || 'No se pudo recibir la compra.') } finally { setBusy(false) }
   }
   async function confirmarRecepcion(event) {
     event.preventDefault(); if (!recepcionDe) return
@@ -336,7 +346,6 @@ export default function Compras() {
   }
   function abrirDevolucion(purchase) {
     setError(''); setMessage(''); setAccionError('')
-    if (demo) { toast.info('Devolución al proveedor', 'Requiere conexión con el servidor: la demo no registra devoluciones ni movimientos de stock.'); return }
     setDevolucionDe(purchase)
     setDevolucionCantidades(Object.fromEntries((purchase.lines || []).map(item => [item.id, ''])))
     setDevolucionMotivo('')
@@ -376,12 +385,11 @@ export default function Compras() {
 
   async function sugerirReposicion() {
     setError(''); setMessage('')
-    if (demo) { setError('La sugerencia de reposición usa las alertas de stock reales.'); return }
     setBusy(true)
     try {
       const params = new URLSearchParams()
       if (branchId) params.set('branchId', branchId)
-      const payload = await api.get(`/api/stock-alerts${params.toString() ? `?${params}` : ''}`)
+      const payload = demo ? demoStockAlerts(getProductos()) : await api.get(`/api/stock-alerts${params.toString() ? `?${params}` : ''}`)
       const bajos = (payload?.alerts || []).filter((item) => Number(item.stock) < Number(item.reorderPoint))
       if (!bajos.length) { setMessage('No hay productos bajo su umbral de reposición.'); return }
       setLines(bajos.map((item) => ({ productId: item.id, sku: item.sku || '', nombre: item.name || '', quantity: String(Math.max(1, Number(item.reorderPoint) - Number(item.stock))), unitCostPyg: '0', lotReference: '' })))
@@ -470,11 +478,13 @@ export default function Compras() {
     })
   }, [purchases, orden])
   // La demo no consulta el servidor: el filtro del header se aplica en memoria.
+  const [tabEstado, setTabEstado] = useState('todas')
   const filtradas = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
-    if (!demo || !q) return ordenadas
-    return ordenadas.filter(purchase => `${purchase.supplierName} ${purchase.supplierReference || ''} ${purchase.id}`.toLowerCase().includes(q))
-  }, [ordenadas, busqueda, demo])
+    const porEstado = ordenadas.filter(purchase => tabEstado === 'todas' || (tabEstado === 'saldo' ? Number(purchase.outstandingPyg || 0) > 0 : purchase.status === tabEstado))
+    if (!demo || !q) return porEstado
+    return porEstado.filter(purchase => `${purchase.supplierName} ${purchase.supplierReference || ''} ${purchase.id}`.toLowerCase().includes(q))
+  }, [ordenadas, busqueda, demo, tabEstado])
 
   // Vista previa v2 (#241): resumen de compras en tiles y el avance de
   // recepción en la fila expandida. Se apaga solo con el flag.
@@ -488,14 +498,16 @@ export default function Compras() {
     }
   }, { pendientes: 0, costo: 0, saldo: 0 }), [filtradas])
 
-  return <div className="space-y-4">
-    {/* #388: una sola barra (buscador · acciones); la descripción explicativa se quitó. */}
+  return <div className="gp ventas-f3 space-y-4" data-testid="compras-pagina">
+    {/* #388: una sola barra (buscador · pestañas de estado · acciones). */}
     <Toolbar
       plano
       lista
       testId="barra-compras"
       label="Compras"
+      className="ventas-f3-toolbar"
       search={<SearchField value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar proveedor, referencia o número…" ariaLabel="Buscar compras" />}
+      filters={<ChipsFiltro className="min-w-0" etiqueta="Estado de las compras" opciones={[['todas', 'Todas'], ['DRAFT', 'Borrador'], ['PARTIAL', 'Parciales'], ['RECEIVED', 'Recibidas'], ['saldo', 'Con saldo']]} valor={tabEstado} onChange={setTabEstado} />}
       more={
         <>
           {!demo && (
@@ -520,15 +532,18 @@ export default function Compras() {
     <VentanaDetalle open={nuevaCompra} onClose={() => setNuevaCompra(false)} title="Nueva compra" size="lg">
       <form onSubmit={create} className="space-y-4">
         <div className={GRILLA_DOS_COLUMNAS_COMPACTA}>
-          <div>
+          <div className="sm:col-span-2">
             <FormField label="Proveedor" htmlFor="compra-proveedor" error={supplierId === 'new' ? '' : control.errorDe('proveedor')}>
               <SupplierCombobox
+                datosCompletosEnMovil
                 id="compra-proveedor"
                 ariaLabel="Proveedor"
                 proveedores={suppliers}
+                disabled={suppliersLoading}
                 value={supplierId === 'new' ? newSupplier.name : supplierId}
                 recientes={recientesProveedores}
                 onSelect={(proveedor) => { setSupplierId(proveedor.id); setNewSupplier(s => ({ ...s, name: '' })); setRecientesProveedores(recordarProveedorReciente(empresa?.id, proveedor.id)) }}
+                onClear={() => { setSupplierId(''); setNewSupplier(s => ({ ...s, name: '' })) }}
                 onLibre={(texto) => { setSupplierId('new'); setNewSupplier(s => ({ ...s, name: texto })) }}
                 onCreate={(texto) => { setSupplierId('new'); setNewSupplier(s => ({ ...s, name: texto })) }}
                 etiquetaNuevo="＋ Crear"
@@ -628,7 +643,7 @@ export default function Compras() {
         {control.mostrarResumen && !control.valido && (
           <p role="alert" data-testid="compra-motivos" className="rounded-xl border border-bad/30 bg-bad/5 px-3 py-2 text-xs font-semibold text-bad">{control.motivo}</p>
         )}
-        <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ink-600 bg-ink-800 px-3 py-2 text-sm text-mute shadow-lg shadow-black/10"><span>Total final estimado: <strong className="text-fore">{gs(estimatedTotal)}</strong></span><span className="flex items-center gap-2"><Button type="button" variant="ghost" disabled={busy} onClick={() => setNuevaCompra(false)}>Cancelar</Button><Button type="submit" disabled={busy || !control.valido} title={control.motivo || undefined}>Crear pedido</Button></span></div>
+        <FormActions className="items-center"><Button type="button" variant="ghost" disabled={busy} onClick={() => setNuevaCompra(false)}>Cancelar</Button><Button type="submit" disabled={busy || !control.valido} title={control.motivo || undefined}>Crear pedido</Button><span className="text-sm text-mute sm:order-first sm:mr-auto">Total final estimado: <strong className="text-fore">{gs(estimatedTotal)}</strong></span></FormActions>
       </form>
       {error && <Aviso tono="error" className="mt-3">{error}</Aviso>}
     </VentanaDetalle>
@@ -646,7 +661,7 @@ export default function Compras() {
       )}
       {busy && purchases.length === 0 && <div className="space-y-2" aria-busy="true"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
       {!busy && purchases.length === 0 && <EmptyState icon="box" title="Sin compras registradas." description="Creá la primera orden de compra o importación." />}
-      {!busy && purchases.length > 0 && filtradas.length === 0 && <EmptyState compact icon="search" title="Ninguna compra coincide con la búsqueda." />}
+      {!busy && purchases.length > 0 && filtradas.length === 0 && <EmptyState compact icon="search" title="Ninguna compra coincide." description="Probá otra búsqueda o cambiá el estado." action={tabEstado !== 'todas' ? <Button type="button" variant="outline" onClick={() => setTabEstado('todas')}>Ver todas</Button> : undefined} />}
       {filtradas.length > 0 && <div className="overflow-x-auto" data-testid="compras-tabla">
         <div className={cn(GRID_COMPRAS, 'px-3.5 pb-2 pt-1')}>
           {encabezado('proveedor', 'Proveedor')}
@@ -673,7 +688,7 @@ export default function Compras() {
                 data-testid="compra-fila"
                 onClick={() => setExpandida(abierta ? null : purchase.id)}
                 onKeyDown={event => { if (event.key === 'Enter') setExpandida(abierta ? null : purchase.id) }}
-                className={cn(GRID_COMPRAS, 'cursor-pointer rounded-xl border border-ink-600 bg-ink-800/40 px-3.5 py-2 transition hover:border-fono/40', abierta && 'border-fono/40')}
+                className={cn(GRID_COMPRAS, 'cursor-pointer rounded-xl border border-ink-600 bg-ink-800/40 px-3.5 py-2 transition hover:border-fono/40 hover:bg-ink-800', abierta && 'border-fono/40')}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Icon name={abierta ? 'chevron' : 'chevron'} className={cn('h-3.5 w-3.5 shrink-0 text-mute transition', abierta ? 'rotate-180' : '-rotate-90')} />
@@ -690,7 +705,7 @@ export default function Compras() {
                   {!demo && <IconAction icon="clock" label="Historial de la compra" disabled={busy} onClick={event => { event.stopPropagation(); setHistorialDe(purchase) }} />}
                   {(purchase.status === 'DRAFT' || purchase.status === 'PARTIAL') && <IconAction icon="download" tone="fono" label="Recibir mercadería" disabled={busy} onClick={event => { event.stopPropagation(); abrirRecepcion(purchase) }} />}
                   {(purchase.status === 'RECEIVED' || purchase.status === 'PARTIAL') && <IconAction icon="back" tone="warn" label="Devolver al proveedor" disabled={busy} onClick={event => { event.stopPropagation(); abrirDevolucion(purchase) }} />}
-                  {!demo && saldo > 0 && <IconAction icon="money" tone="ok" label="Pagar la compra" disabled={busy || !accounts.length} onClick={event => { event.stopPropagation(); openPayment(purchase) }} />}
+                  {saldo > 0 && <IconAction icon="money" tone="ok" label="Pagar la compra" disabled={busy || !accounts.length} onClick={event => { event.stopPropagation(); openPayment(purchase) }} />}
                 </span>
               </div>
               {abierta && <div className="mt-1 space-y-2 rounded-xl border border-ink-600 bg-ink-800/60 p-3">
@@ -724,27 +739,26 @@ export default function Compras() {
         </div>
       </div>}
     </div>
-<Modal open={varianteNueva !== null} onClose={() => setVarianteNueva(null)} title="Producto nuevo · modelo → capacidad → color">
+<Popup open={varianteNueva !== null} onClose={() => setVarianteNueva(null)} title="Producto nuevo · modelo → capacidad → color">
   {varianteNueva && <VarianteProducto productos={products} modeloInicial={varianteNueva.modelo} branchId={branchId} onCreado={productoDeLinea} onCancelar={() => setVarianteNueva(null)} />}
-</Modal>
-<Modal open={suppliersOpen} onClose={() => { setSuppliersOpen(false); setEditingSupplier(null); setSupplierForm(null); setHistorySupplier(null) }} title="Proveedores" size="amplio">
-      {editingSupplier && supplierForm && <form onSubmit={saveSupplier} className="mb-4 space-y-3 rounded-xl border border-ink-600 p-3"><p className="text-sm font-semibold">Editar proveedor</p><div className={GRILLA_DOS_COLUMNAS_COMPACTA}>{SUPPLIER_FIELDS.map(([key, label]) => key === 'city' ? <div key={key}><Label>{label}</Label><CityAutocomplete value={supplierForm[key]} onSelect={(city, department) => setSupplierForm(current => ({ ...current, city, department }))} /></div> : key === 'phone' ? <div key={key}><Label>{label}</Label><PhoneField disabled={busy} countryCode={supplierForm.countryCode || '+595'} phone={supplierForm.phone || ''} onCountryCodeChange={(countryCode) => setSupplierForm(current => ({ ...current, countryCode }))} onChange={(phone) => setSupplierForm(current => ({ ...current, phone }))} /></div> : key === 'email' ? <div key={key}><Label>{label}</Label><EmailField disabled={busy} value={supplierForm.email || ''} onChange={(email) => setSupplierForm(current => ({ ...current, email }))} /></div> : key === 'document' ? <div key={key}><Label>{label}</Label><RucField ariaLabel="RUC del proveedor" disabled={busy} esDemo={demo} value={supplierForm.document || ''} onChange={(document) => setSupplierForm(current => ({ ...current, document }))} onAplicar={(datos) => setSupplierForm(current => ({ ...current, name: datos.name || current.name, document: datos.fullRuc || current.document }))} /></div> : <div key={key}><Label>{label}</Label><Input required={key === 'name'} value={supplierForm[key]} onChange={(e) => setSupplierForm(current => ({ ...current, [key]: e.target.value }))} /></div>)}</div><IdentidadProveedor valor={supplierForm} onChange={(next) => setSupplierForm(current => ({ ...current, ...next }))} disabled={busy} /><div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Guardar proveedor</Button><Button type="button" variant="ghost" onClick={() => { setEditingSupplier(null); setSupplierForm(null) }}>Cancelar</Button></div></form>}
-      {suppliers.length === 0 ? <EmptyState compact icon="users" title="Sin proveedores registrados." /> : <div className="overflow-x-auto" data-testid="proveedores-tabla"><div className={cn(GRID_PROVEEDORES, 'px-3.5 pb-2 pt-1')}><span className={CELDA_ENCABEZADO}>Proveedor</span><span className={CELDA_ENCABEZADO}>Código</span><span className={CELDA_ENCABEZADO}>Ciudad</span><span className={CELDA_ENCABEZADO}>Teléfono</span><span className={cn(CELDA_ENCABEZADO, 'text-right')}>Acciones</span></div><div className="space-y-1">{suppliers.map(item => <div key={item.id} data-testid="proveedor-fila" className={cn(GRID_PROVEEDORES, 'rounded-xl border border-ink-600 bg-ink-800/40 px-3.5 py-2')}><span className={CELDA_IDENTIDAD} title={item.name}>{item.name}</span>{item.code ? <InsigniaProveedor sigla={item.code} color={item.color} icono={item.icon} /> : <span className="text-[11px] text-mute">—</span>}<span className={CELDA_DATO} title={item.city || undefined}>{item.city || '—'}</span><span className="truncate text-xs tabular-nums text-mute">{item.phone || item.contact || '—'}</span><span className="flex items-center justify-end gap-1"><IconAction icon="clock" label={`Historial de ${item.name}`} onClick={() => setHistorySupplier(item)} /><IconAction icon="edit" tone="fono" label={`Editar ${item.name}`} onClick={() => openSupplierEdit(item)} /></span></div>)}</div></div>}
-    </Modal>
-    <Modal open={historySupplier !== null} onClose={() => setHistorySupplier(null)} title={`Historial de ${historySupplier?.name || 'proveedor'}`}>
-      {historySupplier && <Cronologia endpoint={`/api/suppliers/${historySupplier.id}/history`} active={historySupplier !== null} vacio="Sin actividad" descripcionVacio="Las compras, pagos y unidades de este proveedor aparecerán acá." />}
-    </Modal>
-    <Modal open={paymentPurchase !== null} onClose={() => { setPaymentPurchase(null); setPagoRegistrado(null) }} title="Registrar pago a proveedor">{pagoRegistrado ? <div className="space-y-3"><Aviso tono="ok" className="mobos-chip-cambia flex items-center gap-2"><CheckAnimado size={24} className="shrink-0" />Pago registrado. Podés adjuntar el comprobante.</Aviso><AttachmentList entity="SUPPLIER_PAYMENT" entityId={pagoRegistrado.id} puedeSubir titulo="Comprobante del pago" /><Button type="button" className="w-full" onClick={() => { setPaymentPurchase(null); setPagoRegistrado(null) }}>Listo</Button></div> : <form onSubmit={paySupplier} className="space-y-3"><p className="text-sm text-mute">{paymentPurchase?.supplierName} · saldo actual {gs(paymentPurchase?.outstandingPyg || 0)}. La cotización queda congelada en este pago.</p><div className="grid grid-cols-2 gap-2"><Button type="button" variant={payment.action === 'advance' ? 'primary' : 'outline'} onClick={() => setPayment(data => ({ ...data, action: 'advance' }))}>Registrar anticipo</Button><Button type="button" variant={payment.action === 'pay' ? 'primary' : 'outline'} onClick={() => setPayment(data => ({ ...data, action: 'pay' }))}>Registrar pago</Button></div>{supplierBalance && <div className="rounded-xl border border-ink-600 p-3 text-sm"><p className="font-semibold">{supplierBalance.supplier?.name || paymentPurchase?.supplierName}</p><div className="mt-2 grid grid-cols-3 gap-2 text-xs text-mute"><span>Comprado<strong className="mt-0.5 block text-fore">{gs(supplierBalance.totalPurchasedPyg)}</strong></span><span>Pagado<strong className="mt-0.5 block text-ok">{gs(supplierBalance.paidPyg)}</strong></span><span>Pendiente<strong className="mt-0.5 block text-warn">{gs(supplierBalance.outstandingPyg)}</strong></span></div></div>}<div><Label>Cuenta de salida</Label><Select required value={payment.accountId} onChange={(event) => { const account = accounts.find(item => item.id === event.target.value); setPayment(data => ({ ...data, accountId: event.target.value, currency: account?.currency || 'PYG', exchangeRatePyg: account?.currency === 'PYG' ? '1' : '' })) }}><option value="">Elegí una cuenta</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</Select></div><div className={GRILLA_DOS_COLUMNAS}><div><Label>Monto en {payment.currency}</Label><MoneyInput required currency={payment.currency} value={payment.originalAmount} onValueChange={(value) => setPayment(data => ({ ...data, originalAmount: value }))} placeholder="0" /></div><div><Label>Cotización en Gs.</Label><MoneyInput required disabled={payment.currency === 'PYG'} currency="USD" symbol="Gs." value={payment.exchangeRatePyg} onValueChange={(value) => setPayment(data => ({ ...data, exchangeRatePyg: value }))} placeholder={payment.currency === 'PYG' ? '1' : 'Ej. 7500'} /></div></div><div><Label>Referencia <span className="text-mute">(opcional)</span></Label><Input maxLength={200} value={payment.reference} onChange={(event) => setPayment(data => ({ ...data, reference: event.target.value }))} placeholder="Transferencia, recibo o comprobante" /></div><Button className="w-full" type="submit" disabled={busy || !payment.accountId || !Number(payment.originalAmount) || !Number(payment.exchangeRatePyg)}>{payment.action === 'advance' ? 'Guardar anticipo' : 'Guardar pago'}</Button></form>}</Modal>
-    <Modal open={adjuntosDe !== null} onClose={() => setAdjuntosDe(null)} title="Adjuntos de la compra">
+</Popup>
+<Popup open={suppliersOpen} onClose={() => { setSuppliersOpen(false); setEditingSupplier(null); setSupplierForm(null); setHistorySupplier(null) }} title="Proveedores" tamano="lg">
+      {editingSupplier && supplierForm && <form onSubmit={saveSupplier} className="mb-4 space-y-3 rounded-xl border border-ink-600 p-3"><p className="text-sm font-semibold">Editar proveedor</p><div className={GRILLA_DOS_COLUMNAS_COMPACTA}>{SUPPLIER_FIELDS.map(([key, label]) => key === 'city' ? <div key={key}><Label>{label}</Label><CityAutocomplete value={supplierForm[key]} onSelect={(city, department) => setSupplierForm(current => ({ ...current, city, department }))} /></div> : key === 'phone' ? <div key={key}><Label>{label}</Label><PhoneField disabled={busy} countryCode={supplierForm.countryCode || '+595'} phone={supplierForm.phone || ''} onCountryCodeChange={(countryCode) => setSupplierForm(current => ({ ...current, countryCode }))} onChange={(phone) => setSupplierForm(current => ({ ...current, phone }))} /></div> : key === 'email' ? <div key={key}><Label>{label}</Label><EmailField disabled={busy} value={supplierForm.email || ''} onChange={(email) => setSupplierForm(current => ({ ...current, email }))} /></div> : key === 'document' ? <div key={key}><Label>{label}</Label><RucField ariaLabel="RUC del proveedor" disabled={busy} esDemo={demo} value={supplierForm.document || ''} onChange={(document) => setSupplierForm(current => ({ ...current, document }))} onAplicar={(datos) => setSupplierForm(current => ({ ...current, name: datos.nombreCompleto || datos.name || current.name, document: datos.fullRuc || current.document }))} /></div> : <div key={key}><Label>{label}</Label><Input required={key === 'name'} value={supplierForm[key]} onChange={(e) => setSupplierForm(current => ({ ...current, [key]: e.target.value }))} /></div>)}</div><IdentidadProveedor valor={supplierForm} onChange={(next) => setSupplierForm(current => ({ ...current, ...next }))} disabled={busy} /><div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Guardar proveedor</Button><Button type="button" variant="ghost" onClick={() => { setEditingSupplier(null); setSupplierForm(null) }}>Cancelar</Button></div></form>}
+      {suppliers.length === 0 ? <EmptyState compact icon="users" title="Sin proveedores registrados." /> : <div className="overflow-x-auto" data-testid="proveedores-tabla"><div className={cn(GRID_PROVEEDORES, 'px-3.5 pb-2 pt-1')}><span className={CELDA_ENCABEZADO}>Proveedor</span><span className={CELDA_ENCABEZADO}>Código</span><span className={CELDA_ENCABEZADO}>Ciudad</span><span className={CELDA_ENCABEZADO}>Teléfono</span><span className={cn(CELDA_ENCABEZADO, 'text-right')}>Acciones</span></div><div className="space-y-1">{suppliers.map(item => <div key={item.id} data-testid="proveedor-fila" className={cn(GRID_PROVEEDORES, 'rounded-xl border border-ink-600 bg-ink-800/40 px-3.5 py-2')}><span className={CELDA_IDENTIDAD} title={item.tradeName ? `Razón social: ${item.name}` : item.name}>{item.tradeName || item.name}</span>{item.code ? <InsigniaProveedor sigla={item.code} color={item.color} icono={item.icon} /> : <span className="text-[11px] text-mute">—</span>}<span className={CELDA_DATO} title={item.city || undefined}>{item.city || '—'}</span><span className="truncate text-xs tabular-nums text-mute">{item.phone || item.contact || '—'}</span><span className="flex items-center justify-end gap-1"><IconAction icon="clock" label={`Historial de ${item.name}`} onClick={() => setHistorySupplier(item)} /><IconAction icon="edit" tone="fono" label={`Editar ${item.name}`} onClick={() => openSupplierEdit(item)} /></span></div>)}</div></div>}
+    </Popup>
+    <Popup open={historySupplier !== null} onClose={() => setHistorySupplier(null)} title={`Historial de ${historySupplier?.name || 'proveedor'}`}>
+      {historySupplier && <Cronologia endpoint={`/api/suppliers/${historySupplier.id}/history`} active={historySupplier !== null} paginado resumen={(meta) => <ResumenProveedor meta={meta} />} vacio="Sin actividad" descripcionVacio="Las compras, pagos y unidades de este proveedor aparecerán acá." />}
+    </Popup>
+    <Popup open={paymentPurchase !== null} onClose={() => { setPaymentPurchase(null); setPagoRegistrado(null) }} title="Registrar pago a proveedor">{pagoRegistrado ? <div className="space-y-3"><Aviso tono="ok" className="mobos-chip-cambia flex items-center gap-2"><CheckAnimado size={24} className="shrink-0" />Pago registrado. Podés adjuntar el comprobante.</Aviso><AttachmentList entity="SUPPLIER_PAYMENT" entityId={pagoRegistrado.id} puedeSubir titulo="Comprobante del pago" /><Button type="button" className="w-full" onClick={() => { setPaymentPurchase(null); setPagoRegistrado(null) }}>Listo</Button></div> : <form onSubmit={paySupplier} className="space-y-3"><p className="text-sm text-mute">{paymentPurchase?.supplierName} · saldo actual {gs(paymentPurchase?.outstandingPyg || 0)}. La cotización queda congelada en este pago.</p><div className="grid grid-cols-2 gap-2"><Button type="button" variant={payment.action === 'advance' ? 'primary' : 'outline'} onClick={() => setPayment(data => ({ ...data, action: 'advance' }))}>Registrar anticipo</Button><Button type="button" variant={payment.action === 'pay' ? 'primary' : 'outline'} onClick={() => setPayment(data => ({ ...data, action: 'pay' }))}>Registrar pago</Button></div>{supplierBalance && <div className="rounded-xl border border-ink-600 p-3 text-sm"><p className="font-semibold">{supplierBalance.supplier?.name || paymentPurchase?.supplierName}</p><div className="mt-2 grid grid-cols-3 gap-2 text-xs text-mute"><span>Comprado<strong className="mt-0.5 block text-fore">{gs(supplierBalance.totalPurchasedPyg)}</strong></span><span>Pagado<strong className="mt-0.5 block text-ok">{gs(supplierBalance.paidPyg)}</strong></span><span>Pendiente<strong className="mt-0.5 block text-warn">{gs(supplierBalance.outstandingPyg)}</strong></span></div></div>}<div><Label>Cuenta de salida</Label><Select required value={payment.accountId} onChange={(event) => { const account = accounts.find(item => item.id === event.target.value); setPayment(data => ({ ...data, accountId: event.target.value, currency: account?.currency || 'PYG', exchangeRatePyg: account?.currency === 'PYG' ? '1' : '' })) }}><option value="">Elegí una cuenta</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</Select></div><div className={GRILLA_DOS_COLUMNAS}><div><Label>Monto en {payment.currency}</Label><MoneyInput required currency={payment.currency} value={payment.originalAmount} onValueChange={(value) => setPayment(data => ({ ...data, originalAmount: value }))} placeholder="0" /></div><div><Label>Cotización en Gs.</Label><MoneyInput required disabled={payment.currency === 'PYG'} currency="USD" symbol="Gs." value={payment.exchangeRatePyg} onValueChange={(value) => setPayment(data => ({ ...data, exchangeRatePyg: value }))} placeholder={payment.currency === 'PYG' ? '1' : 'Ej. 7500'} /></div></div><div><Label>Referencia <span className="text-mute">(opcional)</span></Label><Input maxLength={200} value={payment.reference} onChange={(event) => setPayment(data => ({ ...data, reference: event.target.value }))} placeholder="Transferencia, recibo o comprobante" /></div><Button className="w-full" type="submit" disabled={busy || !payment.accountId || !Number(payment.originalAmount) || !Number(payment.exchangeRatePyg)}>{payment.action === 'advance' ? 'Guardar anticipo' : 'Guardar pago'}</Button></form>}</Popup>
+    <Popup open={adjuntosDe !== null} onClose={() => setAdjuntosDe(null)} title="Adjuntos de la compra">
       {adjuntosDe && <AttachmentList entity="PURCHASE" entityId={adjuntosDe.id} puedeSubir titulo="Factura de la compra" />}
-    </Modal>
-    <Modal open={historialDe !== null} onClose={() => setHistorialDe(null)} title={`Historial de ${historialDe?.supplierName || 'compra'}`}>
+    </Popup>
+    <Popup open={historialDe !== null} onClose={() => setHistorialDe(null)} title={`Historial de ${historialDe?.supplierName || 'compra'}`}>
       {historialDe && <Cronologia endpoint={`/api/purchases/${historialDe.id}/history`} active={historialDe !== null} vacio="Sin actividad" descripcionVacio="El alta, los costos, la recepción, los pagos y los adjuntos de esta compra aparecerán acá." />}
-    </Modal>
-    <Modal open={recepcionDe !== null} onClose={() => !busy && setRecepcionDe(null)} title="Recibir mercadería" dirty={recepcionSucio}>
-      {recepcionDe && <form onSubmit={event => { event.preventDefault(); if (demo) recibirTodo(recepcionDe); else confirmarRecepcion(event) }} className="space-y-4">
+    </Popup>
+    <Popup open={recepcionDe !== null} onClose={() => !busy && setRecepcionDe(null)} title="Recibir mercadería" dirty={recepcionSucio}>
+      {recepcionDe && <form onSubmit={event => { event.preventDefault(); confirmarRecepcion(event) }} className="space-y-4">
         <p className="text-sm text-mute">{recepcionDe.supplierName} · {estadoCompra(recepcionDe).texto}. Lo que elijas entra al stock; el resto queda pendiente en la orden.</p>
-        {demo && <Aviso tono="warn">La recepción parcial requiere conexión con el servidor: en la demo solo se puede recibir la compra completa.</Aviso>}
         <div className="space-y-2">
           {(recepcionDe.lines || []).map(item => {
             const pendiente = pendienteDeLinea(recepcionDe, item)
@@ -752,20 +766,19 @@ export default function Compras() {
               <span className="min-w-0 truncate text-sm">{item.productName || item.productId}{item.lotReference ? ` · ${item.lotReference}` : ''}</span>
               <span className="text-[11px] text-mute">Pedido {item.quantity} · Recibido {recibidoDeLinea(recepcionDe, item)} · <b className={pendiente > 0 ? 'text-warn' : 'text-ok'}>Pendiente {pendiente}</b></span>
               {pendiente > 0
-                ? (demo
-                  ? <span className="text-[11px] text-mute">Se recibe completo</span>
-                  : <FormField label="Cantidad" htmlFor={`recibir-${item.id}`} error={errorRecepcionDe(item)}><Input id={`recibir-${item.id}`} inputMode="numeric" aria-label={`Recibir ${item.productName || item.productId}`} value={recepcionCantidades[item.id] ?? ''} onChange={(event) => setRecepcionCantidades(current => ({ ...current, [item.id]: event.target.value.replace(/\D/g, '') }))} placeholder="Cantidad" /></FormField>)
+                ? (
+                  <FormField label="Cantidad" htmlFor={`recibir-${item.id}`} error={errorRecepcionDe(item)}><Input id={`recibir-${item.id}`} inputMode="numeric" aria-label={`Recibir ${item.productName || item.productId}`} value={recepcionCantidades[item.id] ?? ''} onChange={(event) => setRecepcionCantidades(current => ({ ...current, [item.id]: event.target.value.replace(/\D/g, '') }))} placeholder="Cantidad" /></FormField>)
                 : <span className="text-[11px] text-ok">Completa</span>}
             </div>
           })}
         </div>
         {accionError && <Aviso tono="error">{accionError}</Aviso>}
         <SaveActions pendiente={busy}>
-          <Button type="submit" disabled={busy}>{demo ? 'Recibir todo' : 'Recibir cantidades'}</Button>
+          <Button type="submit" disabled={busy}>Recibir cantidades</Button>
         </SaveActions>
       </form>}
-    </Modal>
-    <Modal open={devolucionDe !== null} onClose={() => !busy && setDevolucionDe(null)} title="Devolver al proveedor">
+    </Popup>
+    <Popup open={devolucionDe !== null} onClose={() => !busy && setDevolucionDe(null)} title="Devolver al proveedor">
       {devolucionDe && <form onSubmit={revisarDevolucion} className="space-y-4">
         <p className="text-sm text-mute">{devolucionDe.supplierName}. La devolución descuenta stock y el saldo pendiente con el proveedor.</p>
         {devolucionPaso === 'datos' ? <>
@@ -798,6 +811,6 @@ export default function Compras() {
           </div>
         </>}
       </form>}
-    </Modal>
+    </Popup>
   </div>
 }

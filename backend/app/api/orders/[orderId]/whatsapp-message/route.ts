@@ -6,6 +6,9 @@ import { canAccessOrder } from '../../../../../lib/orders'
 import { numero } from '../../../../../lib/montos'
 import { COUNTABLE_PAYMENT_WHERE } from '../../../../../lib/payment-net'
 import { displayOrderNumber } from '../../../../../lib/order-number'
+import { estadoSobrePedidoDeOrden } from '../../../../../lib/backorder-order'
+import { fechaCorta } from '../../../../../lib/backorder-status'
+import { DEFAULTS } from '../../../../../lib/message-templates'
 
 // Plantilla sugerida según el estado de entrega del pedido.
 const TEMPLATE_BY_STATUS: Record<string, string> = {
@@ -30,11 +33,20 @@ type OrderForMessage = {
   customer: { name: string | null; phone: string | null; countryCode: string | null } | null
   branch: { name: string } | null
   seller: { name: string } | null
+  tenant?: { name: string } | null
+  items?: unknown
   payments: Array<{ amountPyg: bigint | number }>
 }
 
 // Variables del contexto ORDERS compartidas por el aviso automático y el envío
 // con plantilla elegida. Los alias viejos siguen funcionando.
+function primerProducto(items: unknown) {
+  const lista = Array.isArray(items) ? items as Array<Record<string, unknown>> : []
+  const primero = lista.find(item => item && typeof item === 'object')
+  const nombre = primero?.description ?? primero?.name ?? primero?.productName
+  return typeof nombre === 'string' ? nombre : ''
+}
+
 function variablesDe(order: OrderForMessage) {
   const paid = order.payments.reduce((sum, payment) => sum + numero(payment.amountPyg), 0)
   const pending = Math.max(0, numero(order.totalPyg) - paid)
@@ -51,6 +63,8 @@ function variablesDe(order: OrderForMessage) {
     sucursal,
     branch_name: sucursal,
     vendedor: order.seller?.name || '',
+    empresa: order.tenant?.name || '',
+    producto: primerProducto(order.items),
     fecha: order.createdAt ? new Date(order.createdAt).toLocaleDateString('es-PY') : '',
     reservation_until: '',
   }
@@ -60,16 +74,17 @@ const orderInclude = {
   customer: { select: { name: true, phone: true, countryCode: true } },
   branch: { select: { name: true } },
   seller: { select: { name: true } },
+  tenant: { select: { name: true } },
   payments: { where: { status: 'CONFIRMED' as const, ...COUNTABLE_PAYMENT_WHERE }, select: { amountPyg: true } },
   // #178: el pedido nuevo no guarda su token histórico en claro; el enlace de
   // seguimiento del mensaje sale del enlace vigente de nivel rápido.
   accessTokens: { where: { revokedAt: null, level: 'rapido' }, orderBy: { createdAt: 'desc' as const }, take: 1, select: { token: true } },
 }
 
-function buildPayload(order: OrderForMessage, template: { body: string; isActive: boolean } | null, fallback: string) {
+function buildPayload(order: OrderForMessage, template: { body: string; isActive: boolean } | null, fallback: string, extra: Record<string, string> = {}) {
   const tokenSeguimiento = order.publicToken || order.accessTokens[0]?.token || ''
   const trackingUrl = tokenSeguimiento ? `${process.env.MOBOS_APP_URL || 'https://app.moboss.online'}/pedido/${tokenSeguimiento}` : ''
-  const variables = { ...variablesDe(order), tracking_url: trackingUrl }
+  const variables = { ...variablesDe(order), tracking_url: trackingUrl, seguimiento: trackingUrl, ...extra }
   const body = template?.isActive === false ? '' : (template?.body || fallback)
   const message = `${render(body, variables)}${trackingUrl && !body.includes('{{tracking_url}}') ? `\n${trackingUrl}` : ''}`.trim()
   const phone = internationalPhone(order.customer?.phone, order.customer?.countryCode)
@@ -104,13 +119,37 @@ export async function POST(request: Request, context: { params: Promise<{ orderI
   const order = await prisma.order.findFirst({ where: { id: orderId, tenantId: tenant }, include: orderInclude })
   if (!order || !canAccessOrder(session.user, order)) return error('Pedido no encontrado.', 404)
   if (!order.customer?.phone) return error('El cliente no tiene teléfono cargado.', 409)
-  const template = await prisma.messageTemplate.findUnique({ where: { tenantId_key: { tenantId: tenant, key: templateKey } } })
+  const guardada = await prisma.messageTemplate.findUnique({ where: { tenantId_key: { tenantId: tenant, key: templateKey } } })
+  // Las plantillas de fábrica (p. ej. backorder_llego) funcionan aunque la empresa todavía no haya sembrado las suyas.
+  const defecto = guardada ? null : DEFAULTS.ORDERS.find((item) => item.key === templateKey && item.channel === 'whatsapp')
+  const template = guardada ?? (defecto ? { body: defecto.body, isActive: true, category: 'ORDERS' } : null)
   if (!template || template.category !== 'ORDERS') return error('Plantilla de pedidos no encontrada.', 404)
+  // Venta sin stock: las plantillas backorder_* llevan el producto y la fecha estimada de la
+  // línea sobre pedido, y «Llegó» deja constancia de que el cliente fue avisado (lo manda la persona).
+  const esSobrePedido = templateKey.replace(/^email\./, '').startsWith('backorder_')
+  const extra: Record<string, string> = {}
+  if (esSobrePedido) {
+    const full = await prisma.order.findFirst({ where: { id: order.id, tenantId: tenant }, select: { id: true, fulfillmentStatus: true, expectedAt: true, deliveryType: true, items: { select: { id: true, description: true, stockPending: true, serialsPending: true, backorderArrivedAt: true } } } })
+    if (full) {
+      const estado = await estadoSobrePedidoDeOrden(prisma, tenant, full)
+      const linea = estado.lineas.find((fila) => fila.estado && fila.estado !== 'ENTREGADO') ?? estado.lineas.find((fila) => fila.estado)
+      const item = full.items.find((fila) => fila.id === linea?.itemId)
+      if (item) extra.producto = item.description
+      extra.fecha_estimada = fechaCorta(estado.prometidaEl ?? linea?.prometidaEl ?? null) || 'la fecha que te confirmemos'
+    }
+  }
   const notifiedAt = await prisma.$transaction(async tx => {
     const updated = await tx.order.update({ where: { id: order.id }, data: { notifiedAt: new Date() }, select: { notifiedAt: true } })
     await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'ORDER_NOTIFIED_WHATSAPP', entity: 'Order', entityId: order.id, metadata: { fulfillmentStatus: order.fulfillmentStatus, templateKey } } })
+    if (templateKey === 'backorder_llego') {
+      const llegadas = await tx.supplyNeed.findMany({ where: { tenantId: tenant, orderId: order.id, OR: [{ arrivedAt: { not: null } }, { status: 'RECIBIDA' }] }, select: { id: true } })
+      if (llegadas.length) {
+        await tx.supplyNeed.updateMany({ where: { id: { in: llegadas.map((fila) => fila.id) }, tenantId: tenant }, data: { customerNotifiedAt: new Date() } })
+        for (const fila of llegadas) await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'SUPPLY_CUSTOMER_NOTIFIED', entity: 'SupplyNeed', entityId: fila.id, metadata: { canal: 'whatsapp', orderId: order.id } } })
+      }
+    }
     return updated.notifiedAt
   })
-  const payload = buildPayload(order, template, 'Hola, {{customer_name}}. Tu pedido {{order_number}} cambió de estado.')
+  const payload = buildPayload(order, template, 'Hola, {{customer_name}}. Tu pedido {{order_number}} cambió de estado.', extra)
   return json({ templateKey, ...payload, notifiedAt })
 }

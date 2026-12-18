@@ -31,6 +31,8 @@ patrón de uso de cada familia y un ejemplo corto.
 | PIN | `ui/PinInput` | 4 dígitos, teclado numérico, autoenvía al 4.º; puntos propios (nunca visibles) | `<PinInput value={pin} onChange={setPin} onComplete={…} />` |
 | Contraseña | `ui/PasswordInput` | mostrar/ocultar obligatorio, 8–72 en auth | `<PasswordInput value={pass} onChange={…} />` |
 | Archivo / imagen | `shared/AttachmentInput` (+`AttachmentList`, `PhotoCropper`) | JPG/PNG/WebP/PDF ≤5 MiB validado en cliente y servidor; foto de persona con `Avatar` | `<AttachmentInput onSelect={setAdjunto} />` |
+| Modelo Apple (catálogo) | `shared/ModeloCatalogoField` (datos en `backend/lib/catalogo-apple.mjs`, único origen versionado) | busca por palabras («15 pro max»), al elegir queda una fila compacta con «Cambiar»; la capacidad y el color salen del modelo (`capacidadesDeModelo`/`coloresDeModelo`), nunca texto libre; un modelo fuera del catálogo se acepta como texto; `familia="iPhone"` limita la lista a esa familia (del más nuevo al más viejo) | `<ModeloCatalogoField value={modelo} onChange={setModelo} />` |
+| Datos del equipo recibido | `ventas/CamposEquipoRecibido` (+`datosEquipoRecibido`) | color del modelo, % de batería (`PercentField`), fallas (lista + texto) y accesorios al aceptar un equipo como pago | `<CamposEquipoRecibido model={m} value={equipo} onChange={parche} />` |
 | Búsqueda instantánea | `shared/SearchField` | lupa + botón limpiar; el debounce vive en la pantalla; conserva `placeholder`/`aria-label`/ref | `<SearchField value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar…" />` |
 | Acción dentro del campo | `shared/BotonDentroCampo` | botón trailing **adentro** del input (`relative` + `pr-11`): ícono con tooltip (`title`/`aria-label`) y estado ocupado "Consultando…" con spinner; vacío → `disabled` | `<BotonDentroCampo etiqueta="Extraer los datos del RUC" ocupado={consultando} onClick={consultar} />` |
 | Banco | `shared/BancoCombobox` (+`BancoLogo`) | catálogo BCP completo al abrir, filtra al instante, texto libre, logo por banco | `<BancoCombobox value={bank} onChange={setBank} />` |
@@ -330,6 +332,21 @@ categorías en `src/lib/categorias.js`; los objetos son presentacionales.
 > Para formularios de configuración, `shared/PanelDerecho`: dos columnas desde
 > `lg` (contenido a la izquierda, formulario fijo a la derecha con `sticky`) y
 > apilado compacto en móvil (`<PanelDerecho panel={…}>…contenido…</PanelDerecho>`).
+
+### 5.1 Popup único y teclado de PIN (biblioteca de objetos)
+
+**Qué usar y cuándo** (para pantallas nuevas y rediseños; los popups actuales
+se migran de a una pantalla, no todos juntos):
+
+| Necesidad | Objeto | Notas |
+| --- | --- | --- |
+| Confirmar / avisar / formulario / detalle | `shared/Popup` (`tipo="confirmar" \| "aviso" \| "formulario" \| "detalle"`, `tamano` sm/md/lg/xl) | Mismo marco: título + X roja de 44 px, cuerpo libre, pie `acciones={{ primaria, secundaria, peligro }}` (el `peligro` reemplaza a la primaria). Móvil <768 px: hoja desde abajo; escritorio: centrado. Esc, foco atrapado y devuelto, scroll bloqueado, `busy`, animación con `prefers-reduced-motion`. Reglas en `shared/popupReglas.js`. |
+| PIN de 4–6 dígitos | `shared/PinPad` (envuelve `PinSegmentado` + `PinTeclado`) | Teclas redondas de hasta 80 px, 4 puntos, borrar, `onComplete` al llegar al último dígito. Usado en login, demo y bloqueo. Lógica de teclas en `shared/pinPadReglas.js`. El POS y las autorizaciones migran después. |
+| Confirmación con la API de `ConfirmDialog` | `shared/PopupConfirmar` | Envoltura de `Popup` (`open/onCancel/onConfirm/title/description/confirmLabel/variant/busy`). `Popup` acepta `dirty` (pide confirmar al cerrar con cambios sin guardar). Estilo de las vistas de gestión: `shared/gestionRediseno.css` (`[data-gestion]` en `<main>`). |
+| Catálogo visual | Página `/biblioteca` (solo dueño; en desarrollo `/biblioteca-ui`) = `pages/preview/BibliotecaUI.jsx` | Botones, campos, Popup (5 tipos), PinPad, tarjetas, chips, tabla, toasts, vacíos; claro/oscuro. Todo objeto nuevo se agrega ahí. |
+
+`Modal`, `VentanaDetalle` y `BottomSheet` siguen existiendo hasta migrar sus
+pantallas; no crear un cuarto marco.
 
 ## 5 bis. Navegación y shell
 

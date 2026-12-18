@@ -135,3 +135,51 @@ vive acá por pedido del issue #400. Los define `src/index.css` (`:root` y
   oscuro 5.7 (fg-2) y 5.8 (bad). Si se cambia un valor, repetir esa medición.
 - **No es solo color**: cada fila lleva «Nuevo»/«Semi nuevo» como texto para
   lectores de pantalla y en el tooltip del modelo (`data-condicion` en el DOM).
+
+## Desbloqueo del mismo operador (#639)
+
+`POST /api/auth/unlock` confirma el PIN de la **sesión SELLER ya vigente**. Es
+una confirmación local de identidad, no un ingreso a la empresa: no recibe un
+usuario/tenant objetivo, no emite ni renueva tokens/cookies, no extiende TTL y
+no permite cambiar operador. Se admite la sesión que emitió una invitación,
+sin convertirla en COMPANY. `/api/auth/pin` conserva su requisito de sesión
+COMPANY para ingresar o cambiar de usuario.
+
+- Sesión, usuario, tenant, sucursal, horario y pertenencia deben seguir vigentes.
+  La autorización y el PIN se revalidan con locks y reloj de Postgres posterior
+  a los locks, sin confiar en datos de identidad del navegador.
+- Un PIN incorrecto con sesión válida responde **422 `INVALID_PIN`**: no es una
+  sesión vencida y no debe purgar el respaldo privado del operador. Los cinco
+  intentos fallidos y el bloqueo temporal se comparten con el ingreso por PIN.
+- Bloqueo temporal o presupuesto de consultas: **429** con `Retry-After`.
+  El presupuesto por sesión es obligatorio aun sin IP de proxy confiable;
+  las fallas de base no habilitan acceso ni un contador ilimitado en memoria.
+- Una sesión vencida/revocada o contexto no autorizado responde **401
+  `SELLER_SESSION_REQUIRED`**: el cliente invalida respaldos privados y ofrece
+  cerrar sesión/reingresar o solicitar una nueva invitación. Una respuesta200
+  cuya identidad, rol, permisos efectivos o sucursal difieran del contexto
+  visible tampoco desbloquea: se invalida la sesión local y el respaldo y se
+  pide reingreso. El PIN no recupera
+  por sí solo credenciales vencidas. El borrador de venta no se descarta.
+- JSON limitado a 1 KiB, 2 segundos y un solo campo `pin`. No se reciben ni
+  exponen credenciales en URLs, logs, respuestas o almacenamiento del navegador.
+
+## 9. Tokens MCP
+
+Los códigos de autorización, access tokens y refresh tokens MCP se persisten sólo como hashes SHA-256 hexadecimales de 64 caracteres. El secreto en claro existe únicamente durante la respuesta OAuth.
+
+Las expiraciones MCP usan el epoch numérico de `clock_timestamp()` de PostgreSQL mediante `dbNow` (sin reinterpretar la zona horaria del adaptador); el reloj de la aplicación no decide si un código, sesión o token sigue vigente. Las operaciones de consumo y rotación usan actualizaciones condicionales para mantener el uso único bajo concurrencia.
+
+Una reautorización revoca en una sola transacción los access/refresh tokens vigentes y marca como usados los códigos pendientes del grant antes de crear el nuevo código. Esto evita que una autorización anterior vuelva a emitir credenciales después de que el usuario reautoriza o cambia sus scopes.
+
+Cada credencial conserva `accountId`, `tenantId`, `userId`, `sessionId`, `clientId` y `resource`. El bearer sólo es válido si la sesión actual conserva el mismo usuario, empresa, cuenta, membresía y resource.
+
+Antes del claim de cualquiera de las siete mutaciones MCP se reutiliza el guard
+canónico del access token dentro de la transacción, después de los locks del
+dominio y del preview. Se revisan expiración/revocación, grant/sesión, membresía,
+usuario/horario y permisos/módulo/sucursal vigentes, sin extender TTL ni debitar
+cuota otra vez. Si rol, sucursal o permisos efectivos cambiaron desde la entrada,
+el commit falla cerrado y revierte; requiere nueva propuesta con contexto actual.
+Los bytes de imagen temporales se retiran del preview tras commit y mediante
+mantenimiento acotado para propuestas vencidas/revocadas; hash y resultado se
+conservan para idempotencia (política y límites: MCP-652-PREVIEW-RETENTION.md).

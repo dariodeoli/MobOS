@@ -1,4 +1,4 @@
-import { officialNameInput } from '../../../lib/customer-identity'
+import { customerIdentityInput, officialNameInput } from '../../../lib/customer-identity'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../../lib/prisma'
@@ -6,7 +6,12 @@ import { error, json, tenantId } from '../../../lib/http'
 import { requireSession } from '../../../lib/auth'
 import { loadTenantPreferences, PREPARED_FULFILLMENT } from '../../../lib/tenant-preferences'
 import { InputError, normalizePayment, objectInput, receiveTradeIn, registrarVuelto, textInput } from '../../../lib/payment-input'
+import { parsePaymentVerification } from '../../../lib/payment-verification-policy'
+import { notifyPaymentToVerify, recordPaymentVerificationStart } from '../../../lib/payment-verification'
+import { parseCreditConfig, resolveCreditTerm, type CreditSchedule } from '../../../lib/credit-config'
 import { consumirGiftCard } from '../../../lib/gift-cards'
+import { moduloActivo } from '../../../lib/modulos-catalogo.mjs'
+import { assertModulo, moduloApagadoMensaje, moduloHabilitado } from '../../../lib/modulos-guard'
 import { resolveInsuranceRate } from '../../../lib/insurance'
 import { costoRepuestosDeInspection } from '../../../lib/costs'
 import { quotePromotion } from '../../../lib/promotions'
@@ -21,10 +26,13 @@ import { residueMessage, subCentResidue } from '../../../lib/payment-residue'
 import { lineDiscount as lineDiscountFor, warrantyDaysFor, resolveUnitPrice, unitPricePygFallback, PricingError } from '../../../lib/pricing'
 import { changeStock, linkSoldUnits } from '../../../lib/stock'
 import { crearDemandas, demandasDePedido, revisarMinimoDeStock } from '../../../lib/supply-demand'
+import { notifyVentaSinStock } from '../../../lib/supply-aviso'
 import { syncOrderItemSerials } from '../../../lib/order-serials'
 import { esCodigoDuplicado, nextOrderNumber } from '../../../lib/order-number'
 import { LIMITE_MONTO_GENERAL, LIMITE_MONTO_VENTAS, numero } from '../../../lib/montos'
 import { sucursalEfectiva } from '../../../lib/sucursal-efectiva'
+import { liberarReservasVencidas } from '../../../lib/inventory'
+import { INVENTORY_CART_HOLD_CONVERTED, NOW_UTC, conflictMessage, conflictsFor } from '../../../lib/cart-holds'
 import { canSeeCostForSession, redactOrderCosts } from '../../../lib/cost-visibility'
 
 // Detalle devuelto tanto al crear como al reutilizar una orden idempotente.
@@ -233,16 +241,22 @@ export async function POST(request: Request) {
   // en ese caso el objeto customer no lleva nombre.
   if (body.customerId !== undefined && body.customer !== undefined && objectInput(body.customer).name !== undefined) throw new InputError('Enviá customerId o customer, no ambos.')
   const selectedCustomerId = body.customerId === undefined ? undefined : textInput(body.customerId, 'customerId', 200)
-  let customer: { name: string; phone?: string; countryCode?: string; email?: string; document?: string; addresses: ReturnType<typeof inlineAddresses> } | undefined
+  let customer: { name: string; nameOfficial?: string | null; identityKind?: 'PERSON' | 'COMPANY' | null; givenNames?: string | null; surnames?: string | null; phone?: string; countryCode?: string; email?: string; document?: string; addresses: ReturnType<typeof inlineAddresses> } | undefined
   if (body.customer !== undefined) {
     const input = objectInput(body.customer)
-    if (Object.keys(input).some(key => !['name', 'phone', 'address', 'addresses', 'countryCode', 'email', 'document'].includes(key))) throw new InputError('customer contiene campos no admitidos.')
+    if (Object.keys(input).some(key => !['name', 'nameOfficial', 'identityKind', 'givenNames', 'surnames', 'phone', 'address', 'addresses', 'countryCode', 'email', 'document'].includes(key))) throw new InputError('customer contiene campos no admitidos.')
+    let identity: ReturnType<typeof customerIdentityInput>
+    try { identity = customerIdentityInput(input) } catch (cause) { throw new InputError(cause instanceof Error ? cause.message : 'Identidad fiscal inválida.') }
+    const identityDisplay = identity.identityKind === 'PERSON' && identity.givenNames && identity.surnames
+      ? `${identity.givenNames} ${identity.surnames}` : identity.nameOfficial || ''
+    const visibleName = input.name === undefined ? (identityDisplay ? textInput(identityDisplay, 'Nombre', 200) : '') : textInput(input.name, 'Nombre', 200)
+    if (!visibleName && !selectedCustomerId) throw new InputError('El cliente necesita un nombre visible o un nombre fiscal.')
     const phone = input.phone === undefined || input.phone === '' ? undefined : textInput(input.phone, 'Teléfono', 100)
     const document = input.document === undefined || input.document === '' ? undefined : textInput(input.document, 'Documento', 100)
     const countryCode = input.countryCode === undefined ? '+595' : textInput(input.countryCode, 'Código de país', 5)
     if (!/^\+\d{1,4}$/.test(countryCode)) throw new InputError('Código de país inválido.')
     const addresses = inlineAddresses(input.addresses === undefined && input.address !== undefined ? [{ label: 'Principal', address: input.address, isDefault: true }] : input.addresses)
-    customer = { name: input.name === undefined ? '' : textInput(input.name, 'Nombre', 200),
+    customer = { name: visibleName, ...identity,
       ...(phone === undefined ? {} : { phone }), countryCode,
       ...(input.email === undefined || input.email === '' ? {} : { email: textInput(input.email, 'Email', 200) }),
       ...(document === undefined ? {} : { document }), addresses }
@@ -293,7 +307,16 @@ export async function POST(request: Request) {
   // de tipo BELOW_LIST_PRICE que pida el vendedor desde el carrito. Se valida
   // acá para fallar temprano y se consume dentro de la transacción. Hasta el
   // porcentaje configurado por la empresa (default 10%) no pide autorización.
-  const limitesEmpresa = await prisma.tenant.findUnique({ where: { id: tenant }, select: { belowListPct: true, loyaltyPct: true, insurancePct: true } })
+  const limitesEmpresa = await prisma.tenant.findUnique({ where: { id: tenant }, select: { belowListPct: true, loyaltyPct: true, insurancePct: true, settings: true } })
+  // Módulos apagados: el servidor no aplica gift cards, promociones, combos, listas de precios ni trade-in aunque el front los mande.
+  const moduloOn = (id: string) => moduloActivo({ settings: limitesEmpresa?.settings }, id)
+  const exigirModulo = (id: string) => { if (!moduloOn(id)) throw new InputError(moduloApagadoMensaje(id), 403) }
+  // Venta sin stock (sobre pedido): con el módulo apagado el servidor rechaza `backorder: true` aunque el front lo mande.
+  if (items.some((item: any) => item && typeof item === 'object' && item.backorder === true)) await assertModulo(tenant, 'venta-sin-stock')
+  // Mayoristas: con el módulo apagado el precio mayorista no se aplica aunque el cliente figure como mayorista (los datos se conservan).
+  const mayoristasOn = await moduloHabilitado(tenant, 'mayoristas')
+  const paymentPolicy = parsePaymentVerification(limitesEmpresa?.settings)
+  const creditConfig = parseCreditConfig(limitesEmpresa?.settings)
   const belowListPct = Number(limitesEmpresa?.belowListPct ?? DEFAULT_BELOW_LIST_PCT)
   const insurancePct = Math.min(100, Math.max(0, Number(limitesEmpresa?.insurancePct ?? 0)))
   // Fidelización: 0 (default) la deja apagada y la venta no cambia en nada.
@@ -317,19 +340,24 @@ export async function POST(request: Request) {
   let creditApprovalVia: 'PIN' | 'POS' = 'PIN'
   if (body.creditApprovalPin !== undefined && body.creditApprovalPin !== null && body.creditApprovalPin !== '') {
     creditApprover = await verifyApproverPin({ tenantId: tenant, requesterId: session.user.id, pin: body.creditApprovalPin })
-    assertSelfApprovalAllowed(creditApprover, session.user.id)
+    assertSelfApprovalAllowed(creditApprover, session.user.id, paymentPolicy.selfApproveRoles)
   } else if (body.creditSelfApproval !== undefined) {
     if (body.creditSelfApproval !== true) throw new InputError('creditSelfApproval debe ser verdadero.')
-    // «Autorizo yo»: solo el dueño/administrador (un gerente no se aprueba a sí mismo).
-    if (session.user.role !== 'ADMIN') throw new InputError(isCreditResolverRole(session.user.role) ? 'Un gerente no puede aprobar su propia venta a crédito sobre el límite: pedí que la apruebe otro gerente o el administrador.' : 'Solo administración o gerencia pueden autorizar el crédito.', 403)
+    // «Autorizo yo»: solo un rol que la empresa autorizó a aprobar lo propio (configuración de verificación de pagos).
+    if (!isCreditResolverRole(session.user.role)) throw new InputError('Solo administración o gerencia pueden autorizar el crédito.', 403)
+    if (!paymentPolicy.selfApproveRoles.includes(session.user.role)) throw new InputError('No podés aprobar tu propia venta a crédito sobre el límite: pedí que la apruebe otra persona de administración o gerencia.', 403)
     creditApprover = { id: session.user.id, name: session.user.name, role: session.user.role }
     creditApprovalVia = 'POS'
   }
   // Lo que dejó la transacción (la última, si se reintenta): para avisar a
   // administración recién cuando la venta quedó confirmada.
   let creditHeld: { authorizationId: string; orderId: string; branchId: string | null } | null = null
+    let paymentsToVerify: Array<{ paymentId: string; orderId: string; branchId: string | null }> = []
+    let ventaSinStock: { orderId: string; branchId: string | null; needIds: string[] } | null = null
     const crearPedido = () => prisma.$transaction(async tx => {
       creditHeld = null
+      paymentsToVerify = []
+      ventaSinStock = null
       // #286: sin sucursal asignada la venta opera con la efectiva (última usada → primera creada).
       const branchId = await sucursalEfectiva(session)
       if (branchId && !await tx.branch.findFirst({ where: { id: branchId, tenantId: tenant, isActive: true }, select: { id: true } })) throw new Error('Sucursal no encontrada.')
@@ -346,10 +374,19 @@ export async function POST(request: Request) {
         priceListId = selectedCustomer.priceListId
         customerInsurance = { enabled: selectedCustomer.insuranceEnabled === true, ratePct: selectedCustomer.insuranceRatePct === null ? null : Number(selectedCustomer.insuranceRatePct) }
       }
-      if (customerId && customer && !customer.name) {
+      if (customerId && customer) {
         // Contacto editado sobre una ficha ya elegida: se actualiza lo que el
         // vendedor cargó (correo/teléfono) sin tocar el resto de la ficha.
+        // La identidad fiscal explícita también se conserva al confirmar el
+        // cliente desde el POS, sin permitir que un contacto vacío la borre.
+        const identityData = {
+          ...(customer.nameOfficial !== undefined ? { nameOfficial: customer.nameOfficial } : {}),
+          ...(customer.identityKind !== undefined ? { identityKind: customer.identityKind } : {}),
+          ...(customer.givenNames !== undefined ? { givenNames: customer.givenNames } : {}),
+          ...(customer.surnames !== undefined ? { surnames: customer.surnames } : {}),
+        }
         await tx.customer.update({ where: { id: customerId }, data: {
+          ...identityData,
           ...(customer.email ? { email: customer.email } : {}),
           ...(customer.phone ? { phone: customer.phone } : {}),
         } })
@@ -358,8 +395,8 @@ export async function POST(request: Request) {
         // Serialize inline checkouts for this tenant/name, including when no customer exists yet.
         await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(json_build_array(${tenant}::text, lower(${customer.name}::text))::text, 0))`
         // Literal equality: names containing % or _ must not act as ILIKE patterns.
-        const matches = await tx.$queryRaw<Array<{ id: string; phone: string | null; document: string | null }>>`
-          SELECT "id", "phone", "document" FROM "Customer"
+        const matches = await tx.$queryRaw<Array<{ id: string; phone: string | null; document: string | null; nameOfficial: string | null; identityKind: string | null; givenNames: string | null; surnames: string | null }>>`
+          SELECT "id", "phone", "document", "nameOfficial", "identityKind", "givenNames", "surnames" FROM "Customer"
           WHERE "tenantId" = ${tenant} AND (lower("name") = lower(${customer.name}) OR (${customer.document ?? null}::text IS NOT NULL AND "document" = ${customer.document ?? null}) OR (${customer.phone ?? null}::text IS NOT NULL AND "phone" = ${customer.phone ?? null}))
           LIMIT 2 FOR SHARE
         `
@@ -368,14 +405,25 @@ export async function POST(request: Request) {
         if (existing) {
           if (customer.phone !== undefined && existing.phone !== null && existing.phone !== customer.phone) throw new InputError('El teléfono no coincide. Seleccioná el cliente existente y enviá customerId.', 409)
           if (customer.document !== undefined && existing.document !== null && existing.document !== customer.document) throw new InputError('El documento no coincide. Seleccioná el cliente existente y enviá customerId.', 409)
+          // An inline checkout found this record implicitly by name/phone/RUC.
+          // Fiscal identity is authoritative data: an explicit value may fill a
+          // missing field, but it must never silently replace a reviewed value
+          // on a name/phone match. Select the customer explicitly to change it.
+          const identityConflicts = [
+            ['nameOfficial', customer.nameOfficial, existing.nameOfficial],
+            ['identityKind', customer.identityKind, existing.identityKind],
+            ['givenNames', customer.givenNames, existing.givenNames],
+            ['surnames', customer.surnames, existing.surnames],
+          ].filter(([, incoming, stored]) => incoming !== undefined && stored !== null && incoming !== stored)
+          if (identityConflicts.length) throw new InputError('La identidad fiscal existente no coincide. Seleccioná el cliente y confirmá la edición explícitamente.', 409)
           customerId = existing.id
           const storedAddresses = customer.addresses.length
             ? await tx.customerAddress.findMany({ where: { customerId: existing.id }, select: { address: true } })
             : []
           const addressesToCreate = customer.addresses.filter(address => !storedAddresses.some(stored => stored.address.trim().toLocaleLowerCase() === address.address.trim().toLocaleLowerCase()))
-          await tx.customer.update({ where: { id: existing.id }, data: { ...(existing.phone === null && customer.phone ? { phone: customer.phone } : {}), ...(existing.document === null && customer.document ? { document: customer.document } : {}), ...(addressesToCreate.length ? { addresses: { create: addressesToCreate } } : {}) } })
+          await tx.customer.update({ where: { id: existing.id }, data: { ...(customer.nameOfficial !== undefined ? { nameOfficial: customer.nameOfficial } : {}), ...(customer.identityKind !== undefined ? { identityKind: customer.identityKind } : {}), ...(customer.givenNames !== undefined ? { givenNames: customer.givenNames } : {}), ...(customer.surnames !== undefined ? { surnames: customer.surnames } : {}), ...(existing.phone === null && customer.phone ? { phone: customer.phone } : {}), ...(existing.document === null && customer.document ? { document: customer.document } : {}), ...(addressesToCreate.length ? { addresses: { create: addressesToCreate } } : {}) } })
         } else {
-          const created = await tx.customer.create({ data: { tenantId: tenant, name: customer.name, phone: customer.phone, countryCode: customer.countryCode,
+          const created = await tx.customer.create({ data: { tenantId: tenant, name: customer.name, nameOfficial: customer.nameOfficial, identityKind: customer.identityKind, givenNames: customer.givenNames, surnames: customer.surnames, phone: customer.phone, countryCode: customer.countryCode,
             email: customer.email, document: customer.document, ...(customer.addresses.length ? { addresses: { create: customer.addresses } } : {}) }, select: { id: true } })
           customerId = created.id
         }
@@ -390,6 +438,7 @@ export async function POST(request: Request) {
           customerInsurance = { enabled: resuelto.insuranceEnabled === true, ratePct: resuelto.insuranceRatePct === null ? null : Number(resuelto.insuranceRatePct) }
         }
       }
+      if (!moduloOn('listas-precios')) priceListId = null
       const priceList = priceListId
         ? await tx.priceList.findFirst({ where: { id: priceListId, tenantId: tenant, isActive: true }, include: { items: { include: { tiers: { orderBy: { minQty: 'asc' } } } } } })
         : null
@@ -418,9 +467,12 @@ export async function POST(request: Request) {
       }
       // #250 F1: la demanda que deja la venta (sobre pedido / offline) y los
       // productos a revisar por punto de reposición se juntan acá.
-      const demandaItems: Array<{ productId: string; condition?: string | null; quantity: number; stockPending: number; serialsPending: number; stockFaltante: number; unitPricePyg: number; costPyg: number | null }> = []
+      const demandaItems: Array<{ productId: string; condition?: string | null; quantity: number; stockPending: number; serialsPending: number; stockFaltante: number; unitPricePyg: number; costPyg: number | null; orderItemId?: string | null }> = []
       const productosDelPedido = new Map<string, { condition: string | null; reorderPoint: number | null }>()
-      const prometida = body.promisedAt !== undefined && body.promisedAt !== null && String(body.promisedAt).trim() ? new Date(String(body.promisedAt)) : null
+      // El POS manda la fecha del pedido especial como `expectedAt` (solo día):
+      // se acepta igual que `promisedAt` y el día se ancla al mediodía de Asunción.
+      const fechaPrometida = String(body.promisedAt ?? body.expectedAt ?? '').trim()
+      const prometida = fechaPrometida ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(fechaPrometida) ? `${fechaPrometida}T12:00:00-03:00` : fechaPrometida) : null
       if (prometida && Number.isNaN(prometida.getTime())) throw new InputError('La fecha prometida del pedido no es válida.')
       let subtotal = 0; const normalized: Array<{ productId?: string; description: string; quantity: number; unitPricePyg: number; listPricePyg?: number; priceSource?: string; priceListId?: string; totalPyg: number; discountPyg: number; discountPct?: number; unitCostPyg?: number; baseUnitCostPyg?: number; insurancePyg: number; extraCostPyg: number; soldWithoutInsurance: boolean; serials: string[]; serialsPending: number; stockPending: number; costPending: boolean; promotionSnapshot?: any; comboId?: string; comboName?: string }> = []
       const soldUnits: Array<{ id: string; serial: string; productId: string }> = []
@@ -438,6 +490,8 @@ export async function POST(request: Request) {
         const serials = itemSerials(item.inventoryUnitSerials, quantity)
         if (serials.some(serial => serialsInOrder.has(serial))) throw new InputError('Un IMEI/serial no puede repetirse en la misma venta.')
         serials.forEach(serial => serialsInOrder.add(serial))
+        if (item.couponCode !== undefined) exigirModulo('promociones')
+        if ((item.comboId !== undefined && item.comboId !== null && item.comboId !== '') || (item.comboName !== undefined && item.comboName !== null && item.comboName !== '')) exigirModulo('promociones')
         const promotion = item.couponCode === undefined ? undefined : await quotePromotion(tx, tenant, branchId, { ...item, quantity }, true)
         if (promotion && price !== promotion.unitPricePyg) throw new InputError('El precio del cupón cambió o fue alterado. Volvé a aplicarlo.', 409)
         // Combo: la línea puede recordar de qué combo salió. Se valida contra la
@@ -498,7 +552,7 @@ export async function POST(request: Request) {
           // /api/pricing. Un precio en USD no cotiza en guaraníes: la línea
           // conserva el precio retail como referencia (mismo helper que el
           // endpoint, issue #79).
-          const resolvedPrice = resolveUnitPrice({ product, quantity, customer: { pricingTier }, priceList })
+          const resolvedPrice = resolveUnitPrice({ product, quantity, customer: { pricingTier: mayoristasOn ? pricingTier : 'RETAIL' }, priceList })
           listPricePyg = unitPricePygFallback(resolvedPrice, product.pricePyg)
           priceSource = resolvedPrice.origin
           // El precio de cupón ya viene cotizado por el servidor: no cuenta
@@ -556,12 +610,29 @@ export async function POST(request: Request) {
             }
           }
           if (serials.length) {
-            const now = new Date()
-            await tx.inventoryUnit.updateMany({ where: { tenantId: tenant, productId: product.id, status: 'RESERVED', reservedUntil: { lte: now } }, data: { status: 'AVAILABLE', reservedUntil: null, reservationCustomer: null, reservationCustomerId: null, reservedById: null } })
-            const units = await tx.inventoryUnit.findMany({ where: { tenantId: tenant, productId: product.id, branchId, serial: { in: serials }, OR: [{ status: 'AVAILABLE' }, { status: 'RESERVED', reservedById: session.user.id, reservedUntil: { gt: now } }] }, select: { id: true, serial: true } })
-            if (units.length !== serials.length) throw new InputError('Uno o más IMEI/seriales ya no están disponibles para esta venta.', 409)
-            const changed = await tx.inventoryUnit.updateMany({ where: { id: { in: units.map(unit => unit.id) }, tenantId: tenant, productId: product.id, OR: [{ status: 'AVAILABLE' }, { status: 'RESERVED', reservedById: session.user.id, reservedUntil: { gt: now } }] }, data: { status: 'SOLD', reservedUntil: null, reservationCustomer: null, reservationCustomerId: null, reservedById: null } })
-            if (changed.count !== units.length) throw new InputError('Uno o más IMEI/seriales cambiaron de estado. Intentá de nuevo.', 409)
+            // Vencimientos con el reloj de Postgres y con rastro (antes se soltaban
+            // con el reloj de la app y sin auditoría). Las retenciones de carrito
+            // vencidas también vuelven a disponible: nadie las tomó todavía.
+            await liberarReservasVencidas(tx, tenant, { productId: product.id })
+            const vendible = Prisma.sql`("status" = 'AVAILABLE' OR ("status" = 'RESERVED' AND "reservedById" = ${session.user.id} AND "reservedUntil" > ${NOW_UTC}))`
+            const sucursalSql = branchId ? Prisma.sql`"branchId" = ${branchId}` : Prisma.sql`"branchId" IS NULL`
+            const units = await tx.$queryRaw<Array<{ id: string; serial: string; reservationKind: string | null }>>`
+              SELECT "id", "serial", "reservationKind"::text AS "reservationKind" FROM "InventoryUnit"
+              WHERE "tenantId" = ${tenant} AND "productId" = ${product.id} AND ${sucursalSql} AND "serial" IN (${Prisma.join(serials)}) AND ${vendible}`
+            if (units.length !== serials.length) {
+              // Si otro vendedor la tiene en su carrito, se dice quién y cuánto le queda.
+              const faltan = serials.filter(serial => !units.some(unit => unit.serial === serial))
+              const ajenas = (await conflictsFor(tx, tenant, branchId ?? '', session.user.id, faltan)).filter(conflict => conflict.reason === 'HELD' && !conflict.mine)
+              throw new InputError(ajenas[0] ? `${conflictMessage(ajenas[0])}. Esperá a que la libere o elegí otro equipo.` : 'Uno o más IMEI/seriales ya no están disponibles para esta venta.', 409)
+            }
+            const changed = await tx.$queryRaw<Array<{ id: string }>>`
+              UPDATE "InventoryUnit" SET "status" = 'SOLD', "reservedUntil" = NULL, "reservationCustomer" = NULL, "reservationCustomerId" = NULL, "reservedById" = NULL,
+                "reservationKind" = NULL, "holdCartId" = NULL, "holdDeviceId" = NULL, "holdStartedAt" = NULL, "updatedAt" = ${NOW_UTC}
+              WHERE "id" IN (${Prisma.join(units.map(unit => unit.id))}) AND "tenantId" = ${tenant} AND "productId" = ${product.id} AND ${vendible}
+              RETURNING "id"`
+            if (changed.length !== units.length) throw new InputError('Uno o más IMEI/seriales cambiaron de estado. Intentá de nuevo.', 409)
+            const convertidas = units.filter(unit => unit.reservationKind === 'CART_HOLD')
+            if (convertidas.length) await tx.auditLog.createMany({ data: convertidas.map(unit => ({ tenantId: tenant, userId: session.user.id, action: INVENTORY_CART_HOLD_CONVERTED, entity: 'InventoryUnit', entityId: unit.id, metadata: { serial: unit.serial } })) })
             soldUnits.push(...units.map(unit => ({ ...unit, productId: product.id })))
           }
           // Solo los equipos realmente entregados descuentan stock; el tramo
@@ -616,7 +687,7 @@ export async function POST(request: Request) {
       }
       // Cliente bloqueado (#399): no se le vende a crédito (422). Contado y
       // «paga al recibir» se permiten, pero queda registrado en la auditoría.
-      const aCredito = body.creditDays !== undefined || body.dueAt !== undefined
+      const aCredito = body.creditDays !== undefined || body.dueAt !== undefined || body.credit === true
       let blockedSale: string | null = null
       if (customerId) {
         const estado = await tx.customer.findFirst({ where: { id: customerId, tenantId: tenant }, select: { blocked: true, blockedReason: true } })
@@ -633,23 +704,30 @@ export async function POST(request: Request) {
         if (!direccion) throw new InputError('La dirección de envío no pertenece al cliente.')
         shippingAddress = [direccion.address, direccion.city, direccion.department].filter(Boolean).join(', ').slice(0, 600)
       }
-      // Venta a crédito: plazo del cliente. El límite se controla más abajo,
-      // con la ficha bloqueada, junto con la deuda abierta.
-      let dueAt: Date | null = null; let creditDays: number | null = null
+      // Venta a crédito: se validan acá los datos que pide el vendedor; el plazo
+      // final (días, día del mes o cuotas) se resuelve más abajo con lo que la
+      // venta deja sin cobrar. El límite se controla con la ficha bloqueada.
+      let requestedDays: number | null = null; let requestedDueAt: Date | null = null
+      let customerTerms: { creditDays: number | null; creditLimitPyg: bigint | null; creditTolerancePct: number | null; creditTermMode: string | null; creditDayOfMonth: number | null; creditInstallments: number | null } | null = null
       if (aCredito) {
         if (!customerId) throw new InputError('Elegí un cliente para vender a crédito.')
-        const customerRow = await tx.customer.findFirst({ where: { id: customerId, tenantId: tenant }, select: { creditDays: true } })
-        if (!customerRow) throw new InputError('Cliente no encontrado.', 404)
-        const requestedDays = body.creditDays !== undefined ? Number(body.creditDays) : (customerRow.creditDays ?? undefined)
-        if (requestedDays !== undefined && (!safeInt(requestedDays) || requestedDays > 365)) throw new InputError('El plazo de crédito debe estar entre 0 y 365 días.')
-        creditDays = requestedDays ?? null
-        dueAt = body.dueAt !== undefined && typeof body.dueAt === 'string' && body.dueAt.trim() ? new Date(body.dueAt.trim()) : new Date(Date.now() + (requestedDays ?? 0) * 86400000)
-        if (Number.isNaN(dueAt.getTime())) throw new InputError('Vencimiento de crédito inválido.')
+        customerTerms = await tx.customer.findFirst({ where: { id: customerId, tenantId: tenant }, select: { creditDays: true, creditLimitPyg: true, creditTolerancePct: true, creditTermMode: true, creditDayOfMonth: true, creditInstallments: true } })
+        if (!customerTerms) throw new InputError('Cliente no encontrado.', 404)
+        if (body.creditDays !== undefined) {
+          requestedDays = Number(body.creditDays)
+          if (!safeInt(requestedDays) || requestedDays > 365) throw new InputError('El plazo de crédito debe estar entre 0 y 365 días.')
+        }
+        if (body.dueAt !== undefined && typeof body.dueAt === 'string' && body.dueAt.trim()) {
+          requestedDueAt = new Date(body.dueAt.trim())
+          if (Number.isNaN(requestedDueAt.getTime())) throw new InputError('Vencimiento de crédito inválido.')
+        }
       }
       let confirmed = 0
       const normalizedPayments = []
       for (const payment of payments) {
-        const normalizedPayment = await normalizePayment(tx, tenant, payment)
+        if (payment?.method === 'GIFT_CARD') exigirModulo('gift-cards')
+        if (payment?.method === 'TRADE_IN') exigirModulo('tradein')
+        const normalizedPayment = await normalizePayment(tx, tenant, payment, undefined, { policy: paymentPolicy, actor: session.user })
         normalizedPayments.push(normalizedPayment)
         const amount = normalizedPayment.amountPyg; const status = normalizedPayment.status
         if (status === 'CONFIRMED') { confirmed += amount; if (!Number.isSafeInteger(confirmed) || confirmed > total) throw new Error('Los pagos superan el total.') }
@@ -671,21 +749,54 @@ export async function POST(request: Request) {
       let creditCheck: CreditEvaluation | null = null
       if (aCredito && customerId && total - confirmed > 0) {
         const position = await lockCustomerCredit(tx, tenant, customerId)
-        creditCheck = evaluateCreditSale({ limitPyg: position.limitPyg, debtPyg: position.debtPyg, unpaidPyg: total - confirmed })
+        creditCheck = evaluateCreditSale({ limitPyg: position.limitPyg, debtPyg: position.debtPyg, unpaidPyg: total - confirmed, tolerancePct: position.tolerancePct })
+      }
+      // Plazo de la venta a crédito: días, día del mes o cuotas, desde lo que
+      // pidió el vendedor, la ficha del cliente o el módulo. Un plazo mayor al
+      // máximo del módulo pide autorización «días de crédito» (administración y
+      // gerencia lo pueden dar solas).
+      let dueAt: Date | null = null; let creditDays: number | null = null
+      let installmentPlan: CreditSchedule[] = []
+      let creditDaysAuth: { id: string } | null = null
+      if (aCredito) {
+        const enVerificacion = normalizedPayments.filter(item => item.status === 'PENDING' && item.pendingReason === 'VERIFICACION').reduce((suma, item) => suma + item.amountPyg, 0)
+        const term = resolveCreditTerm({ customer: customerTerms, config: creditConfig, unpaidPyg: Math.max(0, total - confirmed - enVerificacion), requestedDays, requestedDueAt })
+        dueAt = term.dueAt; creditDays = term.creditDays; installmentPlan = body.creditPlan === 'none' ? [] : term.installments
+        if (term.exceedsMaxDays && !isCreditResolverRole(session.user.role)) {
+          const rawAuthorizationId = body.creditDaysAuthorizationId
+          if (rawAuthorizationId === undefined || rawAuthorizationId === null || rawAuthorizationId === '') throw new InputError(`El plazo (${term.creditDays} días) supera el máximo de ${term.maxDays} días. Solicitá autorización de días de crédito a gerencia.`, 403)
+          const authorization = await tx.customerAuthorization.findFirst({ where: { id: textInput(rawAuthorizationId, 'creditDaysAuthorizationId', 200), tenantId: tenant, kind: 'CREDIT_DAYS' } })
+          creditDaysAuth = usableAuthorization(authorization, { userId: session.user.id, kinds: ['CREDIT_DAYS'], label: 'días de crédito' })
+          const valueOf = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as { creditDays?: unknown } : {}
+          const authorized = Number(valueOf(authorization?.resolvedValue).creditDays ?? valueOf(authorization?.requestedValue).creditDays)
+          if (!Number.isFinite(authorized) || authorized < term.creditDays) throw new InputError(`La autorización de días de crédito no alcanza para ${term.creditDays} días. Solicitá una nueva.`, 403)
+        }
       }
       // Identificador comercial de la empresa (`PREFIX-#0001`) con el contador
       // transaccional del tenant; un número explícito del cliente manda.
       const orderNumber = typeof body.orderNumber === 'string' && body.orderNumber ? textInput(body.orderNumber, 'Número de orden', 100) : await nextOrderNumber(tx, tenant)
 
-      const order = await tx.order.create({ data: { tenantId: tenant, branchId, customerId, sellerId: session.user.id, orderNumber, idempotencyKey, subtotalPyg: subtotal, discountPyg: discount as number, deliveryPyg: delivery as number, deliveryType: cleanText(body.deliveryType, 'Tipo de entrega', 100), deliveryNotes: cleanText(body.deliveryNotes, 'Observaciones de entrega', 2000), ...(paymentOnDelivery ? { paymentOnDelivery: true } : {}), ...(esEncomienda ? { shippingCarrier, shippingBranch, shippingAddressId, shippingAddress } : {}), ...(billingName === undefined ? {} : { billingName }), ...(billingDocument === undefined ? {} : { billingDocument }), ...(orderNotes === null ? {} : { notes: orderNotes }), ...(dueAt ? { dueAt } : {}), ...(creditDays !== null ? { creditDays } : {}), ...(offlineSale ? { offlineSyncedAt: new Date() } : {}), totalPyg: total, status: confirmed >= total ? 'COMPLETED' : 'PENDING', items: { create: normalized } } })
+      const order = await tx.order.create({ data: { tenantId: tenant, branchId, customerId, sellerId: session.user.id, orderNumber, idempotencyKey, subtotalPyg: subtotal, discountPyg: discount as number, deliveryPyg: delivery as number, deliveryType: cleanText(body.deliveryType, 'Tipo de entrega', 100), deliveryNotes: cleanText(body.deliveryNotes, 'Observaciones de entrega', 2000), ...(paymentOnDelivery ? { paymentOnDelivery: true } : {}), ...(esEncomienda ? { shippingCarrier, shippingBranch, shippingAddressId, shippingAddress } : {}), ...(billingName === undefined ? {} : { billingName }), ...(billingDocument === undefined ? {} : { billingDocument }), ...(orderNotes === null ? {} : { notes: orderNotes }), ...(dueAt ? { dueAt } : {}), ...(prometida ? { expectedAt: prometida } : {}), ...(creditDays !== null ? { creditDays } : {}), ...(offlineSale ? { offlineSyncedAt: new Date() } : {}), totalPyg: total, status: confirmed >= total ? 'COMPLETED' : 'PENDING', items: { create: normalized } } })
       if (blockedSale !== null) await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'ORDER_BLOCKED_CUSTOMER_SALE', entity: 'Order', entityId: order.id, metadata: { customerId, reason: blockedSale || null, paymentOnDelivery, totalPyg: total } } })
       // El enlace de seguimiento se emite como token de nivel rápido del pedido:
       // el panel puede volver a copiarlo y «Regenerar acceso QR» lo rota (#178).
       // La demanda se persiste con el pedido ya creado: el dedupeKey y el
       // vínculo usan su id real (una reserva de unidades existentes no genera
       // compra: solo la diferencia sin cubrir).
+      // Venta sin stock: cada necesidad queda atada a su línea de la venta (estado, costo y avisos).
+      if (demandaItems.length) {
+        const creados = await tx.orderItem.findMany({ where: { orderId: order.id }, select: { id: true, productId: true, stockPending: true, serialsPending: true } })
+        const usados = new Set<string>()
+        for (const demandaItem of demandaItems) {
+          const linea = creados.find(fila => !usados.has(fila.id) && fila.productId === demandaItem.productId && fila.stockPending === demandaItem.stockPending && fila.serialsPending === demandaItem.serialsPending)
+          if (linea) { usados.add(linea.id); demandaItem.orderItemId = linea.id }
+        }
+      }
       const demandas = demandasDePedido({ orderId: order.id, items: demandaItems, promisedAt: prometida, customerId, branchId, ventaConfirmada: confirmed > 0, ahora: new Date() })
-      if (demandas.length) await crearDemandas(tx, tenant, demandas, session.user.id)
+      if (demandas.length) {
+        const needIds = await crearDemandas(tx, tenant, demandas, session.user.id)
+        if (needIds.length) ventaSinStock = { orderId: order.id, branchId, needIds }
+      }
       // #250 F1: reposición automática por punto de mínimos de los vendidos.
       for (const productId of productosDelPedido.keys()) {
         await revisarMinimoDeStock(tx, { tenantId: tenant, userId: session.user.id, productId, branchId })
@@ -699,6 +810,13 @@ export async function POST(request: Request) {
           const authorizationId = await createCreditHold(tx, { tenantId: tenant, orderId: order.id, orderNumber: order.orderNumber, customerId, requestedById: session.user.id, evaluation: creditCheck })
           creditHeld = { authorizationId, orderId: order.id, branchId }
         }
+      }
+      if (creditCheck?.toleranceUsed) {
+        await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'CREDIT_TOLERANCE_USED', entity: 'Order', entityId: order.id, metadata: { orderNumber: order.orderNumber, customerId, limitPyg: creditCheck.limitPyg, capPyg: creditCheck.capPyg, tolerancePct: creditCheck.tolerancePct, debtPyg: creditCheck.debtPyg, unpaidPyg: creditCheck.unpaidPyg, overLimitPyg: creditCheck.overLimitPyg } } })
+      }
+      if (creditDaysAuth) {
+        await consumeAuthorization(tx, { id: creditDaysAuth.id, tenantId: tenant, kinds: ['CREDIT_DAYS'], userId: session.user.id, label: 'días de crédito', usedByOrderId: order.id })
+        await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'ORDER_CREDIT_DAYS_AUTHORIZED', entity: 'Order', entityId: order.id, metadata: { authorizationId: creditDaysAuth.id, creditDays } } })
       }
       // POS offline: la venta llegó de la cola local. Queda el rastro de lo que
       // se relajó (stock faltante y equipos sin IMEI) para que se revise.
@@ -730,11 +848,20 @@ export async function POST(request: Request) {
       }
       if (discount > 0) await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'ORDER_DISCOUNT_APPROVED', entity: 'Order', entityId: order.id, metadata: { discountPyg: discount, subtotalPyg: subtotal, approvedRole: session.user.role } } })
       if (soldUnits.length) await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'INVENTORY_UNITS_SOLD', entity: 'Order', entityId: order.id, metadata: { serials: soldUnits.map(unit => unit.serial), productIds: [...new Set(soldUnits.map(unit => unit.productId))] } } })
-      for (const { tradeIn, giftCard, ...paymentData } of normalizedPayments) {
+      for (const { tradeIn, giftCard, selfApproved, ...paymentData } of normalizedPayments) {
         const payment = await tx.payment.create({ data: { ...paymentData, tenantId: tenant, orderId: order.id, createdById: session.user.id, userId: session.user.id } })
+        await recordPaymentVerificationStart(tx, { tenantId: tenant, actor: session.user, payment, selfApproved: Boolean(selfApproved) })
+        if (payment.status === 'PENDING' && payment.pendingReason === 'VERIFICACION') paymentsToVerify.push({ paymentId: payment.id, orderId: order.id, branchId })
         await receiveTradeIn(tx, tradeIn, payment, order, tenant, session.user.id)
         await registrarVuelto(tx, { tenantId: tenant, userId: session.user.id, order, payment })
         if (giftCard) await consumirGiftCard(tx, { tenantId: tenant, userId: session.user.id, orderId: order.id, paymentId: payment.id, code: giftCard.code, amountPyg: payment.amountPyg })
+      }
+      // Plan de cuotas del módulo/ficha: cuotas a crédito pendientes con su vencimiento (si el POS no mandó las suyas).
+      if (installmentPlan.length && !normalizedPayments.some(item => item.method === 'CREDIT')) {
+        for (const [index, cuota] of installmentPlan.entries()) {
+          await tx.payment.create({ data: { tenantId: tenant, orderId: order.id, method: 'CREDIT', status: 'PENDING', pendingReason: 'CUOTA', amountPyg: cuota.amountPyg, reference: `Cuota ${index + 1}/${installmentPlan.length}`, dueAt: cuota.dueAt, createdById: session.user.id, userId: session.user.id } })
+        }
+        await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'CREDIT_PLAN_CREATED', entity: 'Order', entityId: order.id, metadata: { count: installmentPlan.length, totalPyg: installmentPlan.reduce((suma, cuota) => suma + cuota.amountPyg, 0), firstDueAt: installmentPlan[0].dueAt.toISOString(), auto: true } } })
       }
       // Comprobante congelado al emitir: queda guardado con los ítems, los pagos
       // y los datos de las partes tal como estaban en esta venta.
@@ -794,7 +921,10 @@ export async function POST(request: Request) {
     // El enlace de seguimiento viaja en la respuesta de creación (y queda como
     // enlace de nivel rápido del pedido, listable y rotable desde el panel).
     const held = creditHeld as { authorizationId: string; orderId: string; branchId: string | null } | null
+    for (const aviso of paymentsToVerify) await notifyPaymentToVerify({ tenantId: tenant, ...aviso })
     if (held) await notifyCreditHold({ tenantId: tenant, orderId: held.orderId, authorizationId: held.authorizationId, branchId: held.branchId })
+    const sinStock = ventaSinStock as { orderId: string; branchId: string | null; needIds: string[] } | null
+    if (sinStock) await notifyVentaSinStock({ tenantId: tenant, ...sinStock, excluirUserId: session.user.id })
     return json({ ...await withCreditAuthorization(prisma, tenant, redactOrderCosts(result, await canSeeCostForSession(session))), publicToken }, { status: 201 })
   } catch (e) {
     // Dos reintentos concurrentes con la misma clave: el segundo choca con el

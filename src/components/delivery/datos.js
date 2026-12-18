@@ -42,6 +42,9 @@ export function deliveryFields(row) {
     cliente: cliente.name || 'Sin cliente',
     telefono: internationalPhone(cliente.phone, cliente.countryCode),
     telefonoVisible: telefonoVisible(cliente.phone, cliente.countryCode),
+    telefonoCliente: cliente.phone || '',
+    codigoPais: cliente.countryCode || '+595',
+    email: cliente.email || '',
     direccion: direccion ? [direccion.address, direccion.city, direccion.department].filter(Boolean).join(', ') : '',
     direccionEtiqueta: direccion?.label || '',
     direccionNotas: direccion?.notes || '',
@@ -60,6 +63,8 @@ export function deliveryFields(row) {
     cobros: cobros.map(pago => ({ id: pago.id, monto: Number(pago.amountPyg || 0), metodo: pago.method, referencia: pago.reference || '', cobradoEn: pago.collectedAt || pago.createdAt })),
     sinRendir: cobros.reduce((suma, pago) => suma + Number(pago.amountPyg || 0), 0),
     pagos: Array.isArray(row.payments) ? row.payments : [],
+    // Pedido tal cual llegó: la etiqueta de envío 10×15 lo lee entero.
+    orden: row,
   }
 }
 

@@ -20,7 +20,7 @@ for (const width of [390,1440]) for (const dark of [false,true]) {
     await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),dark)
     await page.goto('/configuracion/equipo')
     await expect(page.locator('html')).toHaveClass(dark ? /dark/ : /^(?!.*dark).*$/)
-    await expect(page.getByTestId('integrante-fila')).toHaveCount(7)
+    await expect(page.getByTestId('integrante-fila')).toHaveCount(8)
     const diego=page.getByTestId('integrante-fila').filter({has:page.getByRole('textbox',{name:'Nombre de Diego López',exact:true})})
     await expect(diego).toContainText('+595 981 000 103')
     await expect(diego).toContainText('Casa Central')
@@ -38,7 +38,7 @@ for (const width of [390,1440]) for (const dark of [false,true]) {
     await expect(page.getByRole('textbox',{name:'Nombre de Diego Editado',exact:true})).toHaveValue('Diego Editado')
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1)
 
-    await page.goto('/configuracion/organizacion')
+    await page.goto('/configuracion/negocio')
     await expect(page.getByTestId('fila-contacto')).toContainText('35800100@correo.com.py')
     await page.getByTestId('fila-contacto').click()
     await expect(page.getByRole('combobox',{name:'Correo de la empresa',exact:true})).toHaveValue('35800100@correo.com.py')

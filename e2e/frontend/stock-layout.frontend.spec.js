@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { openShellDestination, selectInventorySection } from '../helpers/shell-navigation.js'
 import { expectLayoutContract, measureLayout } from './helpers/layoutContract.js'
+import { entrarDemoComo } from '../helpers/demo.js'
 
 // Unit 2A (Stock y Compras): QA-A on every Stock tab (Unidades, Traslados,
 // Control, Precios) and Compras at 375/768/1280/1440, light and dark, plus the
@@ -30,7 +31,7 @@ async function enterDemo(page, role = 'Dueño') {
   await page.route(/https:\/\//, route => route.abort())
   await page.addInitScript(() => sessionStorage.setItem('mobos:demo-guia-vista', '1'))
   await page.goto('/demo', { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: `Entrar como ${role}`, exact: true }).click()
+  await entrarDemoComo(page, role)
   await expect(page.getByTestId('shell')).toBeVisible()
 }
 
@@ -128,7 +129,10 @@ const unidadesMedidas = page =>
   page.evaluate(() => {
     const primera = document.querySelector('[data-testid="inventario-fila"], [data-testid="inventario-tarjeta-movil"]')
     const barra = document.querySelector('[data-testid="barra-inventario"]')
-    const tabs = document.querySelector('[data-testid="shell-contexto"]')
+    // Escritorio con el menú expandido: la fila de pestañas va oculta (las
+    // páginas están en el submenú lateral) y la barra sigue a la fila del título.
+    const fila = document.querySelector('[data-testid="shell-contexto"]')
+    const tabs = fila && fila.getBoundingClientRect().height > 0 ? fila : document.querySelector('[data-testid="shell-page-header-row"]')
     const visible = el => el.getBoundingClientRect().width > 1 && getComputedStyle(el).visibility !== 'hidden'
     const antes = [...document.querySelectorAll('main select')].filter(visible).filter(
       el => !primera || el.compareDocumentPosition(primera) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -371,6 +375,37 @@ for (const width of [1440, 375]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
   })
 }
+
+test('Stock: conserva objetivo táctil a 1024 y compacta sólo con mouse a 1440', async ({ page, browser }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await enterDemo(page)
+  await sembrar(page)
+  await openShellDestination(page, 'Unidades')
+  await settle(page)
+  const desktopLabel = page.getByTestId('inventario-encabezado').locator('label').first()
+  await expect(desktopLabel).toBeVisible()
+  expect((await desktopLabel.boundingBox()).width).toBe(28)
+
+  // hasTouch activa pointer: coarse manteniendo el user agent de escritorio;
+  // así se cubre el caso de iPad en orientación horizontal (1024 px).
+  const touchContext = await browser.newContext({
+    baseURL: testInfo.project.use.baseURL,
+    viewport: { width: 1024, height: 900 },
+    hasTouch: true,
+  })
+  const touchPage = await touchContext.newPage()
+  try {
+    await enterDemo(touchPage)
+    await sembrar(touchPage)
+    await openShellDestination(touchPage, 'Unidades')
+    await settle(touchPage)
+    const touchLabel = touchPage.getByTestId('inventario-encabezado').locator('label').first()
+    await expect(touchLabel).toBeVisible()
+    expect((await touchLabel.boundingBox()).width).toBeGreaterThanOrEqual(44)
+  } finally {
+    await touchContext.close()
+  }
+})
 
 test('Compras: sin cuatro «Compras» y sin franja de Compras | Productos (#19)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })

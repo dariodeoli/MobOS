@@ -18,7 +18,7 @@ import { SEED } from './helpers/seed-data.js'
 const SHOTS = process.env.MOBOS_CAPTURAS || 'test-results/rediseno'
 const API = `http://localhost:${process.env.MOBOS_E2E_API_PORT || '3001'}`
 const RAICES_POS = ['#pos-resumen-venta', '[data-testid="pos-cobro"]']
-const RAICES_MODAL = ['[role="dialog"]']
+const RAICES_MODAL = ['[role="dialog"], [role="alertdialog"]']
 
 const preparar = (page, modo, v2) =>
   page.addInitScript(({ modo, v2 }) => {
@@ -48,6 +48,14 @@ async function cuentaUsd(page) {
 // el formulario completo de pagos está en «Otros medios y entrega».
 const movil = (page) => page.viewportSize().width < 768
 const abrirCarritoMovil = (page) => page.getByTestId('pos-barra-carrito-abrir').click()
+
+async function abrirCobro(page) {
+  const cobro = page.getByTestId('pos-cobro')
+  if (!(await cobro.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: /^Cobrar(?:\s|$)/ }).first().click()
+    await expect(cobro).toBeVisible()
+  }
+}
 
 async function agregarProducto(page) {
   const buscar = page.getByPlaceholder('Buscar producto…')
@@ -91,7 +99,7 @@ async function armarCobro(page, sufijo) {
     await abrirCarritoMovil(page)
     await page.getByTestId('carrito-cobrar').click()
     await page.getByTestId('medio-otros').click()
-  }
+  } else await abrirCobro(page)
 
   // Split: 25.000 cobrados y 10 USD @ 5.500 (55.000) que cubren la funda de
   // 80.000; el bloque en dólares se marca «No pagado».
@@ -123,7 +131,7 @@ async function armarCobro(page, sufijo) {
   await expect(async () => {
     const chip = filaDos.getByRole('button', { name: 'Pagado' })
     if (await chip.count()) await chip.click()
-    await expect(filaDos.getByRole('button', { name: 'No pagado' })).toBeVisible({ timeout: 2500 })
+    await expect(filaDos.getByRole('button', { name: 'Pendiente' })).toBeVisible({ timeout: 2500 })
   }).toPass({ timeout: 20_000 })
   await page.getByTestId('pos-cobro').scrollIntoViewIfNeeded()
 }
@@ -165,7 +173,7 @@ for (const [vista, ancho, alto] of [['desktop', 1280, 900], ['mobile', 390, 844]
         // Pago completo: el botón «Confirmar venta» (variante success) también
         // tiene que cumplir AA en los dos temas.
         await expect(async () => {
-          const chip = page.getByTestId('pago-fila-1').getByRole('button', { name: 'No pagado' })
+          const chip = page.getByTestId('pago-fila-1').getByRole('button', { name: 'Pendiente' })
           if (await chip.count()) await chip.click()
           await expect(page.getByRole('button', { name: /^Confirmar venta/ })).toBeVisible({ timeout: 2500 })
         }).toPass({ timeout: 20_000 })
@@ -187,7 +195,7 @@ for (const [vista, ancho, alto] of [['desktop', 1280, 900], ['mobile', 390, 844]
           // Se cierra la hoja del cobro y se abre la del carrito.
           await page.keyboard.press('Escape')
           await abrirCarritoMovil(page)
-        }
+        } else await page.getByTestId('carrito-editar').click()
         const carrito = page.locator('#pos-resumen-venta')
         await carrito.getByRole('button', { name: /^Ver detalle de / }).first().click()
         await carrito.getByLabel(/^Descuento % de /).first().fill('10')
@@ -195,7 +203,7 @@ for (const [vista, ancho, alto] of [['desktop', 1280, 900], ['mobile', 390, 844]
         await expect(carrito.getByTestId('linea-descuento')).toBeVisible()
         await carrito.getByRole('button', { name: /^Ver menos detalle de / }).first().click()
         await carrito.getByRole('button', { name: /^Eliminar / }).first().click()
-        const confirmacion = page.getByRole('dialog', { name: '¿Eliminar la línea?' })
+        const confirmacion = page.getByRole('alertdialog', { name: '¿Eliminar la línea?' })
         await expect(confirmacion).toBeVisible()
         await page.screenshot({ path: `${SHOTS}/c241f3p5-${sufijo}-modal-confirmacion.png` })
         const contrasteConfirmacion = await auditarContraste(page, [], RAICES_MODAL)
@@ -206,7 +214,8 @@ for (const [vista, ancho, alto] of [['desktop', 1280, 900], ['mobile', 390, 844]
         if (movil(page)) await page.keyboard.press('Escape')
 
         // Modal «Suspender venta» (y la lista de suspendidas con el borrador).
-        const abrirSuspender = page.getByRole('button', { name: 'Suspender venta' })
+        if (movil(page)) await page.getByRole('button', { name: 'Más acciones', exact: true }).click()
+        const abrirSuspender = page.getByRole(movil(page) ? 'menuitem' : 'button', { name: 'Suspender venta' })
         await expect(abrirSuspender).toBeVisible()
         await abrirSuspender.click()
         const suspender = page.getByRole('dialog', { name: 'Suspender venta' })
@@ -223,6 +232,7 @@ for (const [vista, ancho, alto] of [['desktop', 1280, 900], ['mobile', 390, 844]
 
         // #309: la lista de borradores vive en «Más» (barra del POS), no como
         // botón suelto; se abre el menú de herramientas y se elige el ítem.
+        if (movil(page)) await page.getByRole('button', { name: 'Más acciones', exact: true }).click()
         await page.getByTestId('pos-suspendidas').click()
         const suspendidas = page.getByRole('dialog', { name: 'Ventas suspendidas' })
         await expect(suspendidas.getByText(etiquetaDraft).first()).toBeVisible({ timeout: 10_000 })

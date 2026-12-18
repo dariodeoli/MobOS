@@ -10,7 +10,7 @@ import RucField from '@/components/shared/RucField'
 import { GRILLA_DOS_COLUMNAS } from '@/components/shared/formulario'
 import { EstadoGuardado, useGuardadoCuenta } from '@/components/control/GuardadoCuenta'
 import { leerIdentidadCuentaDemo, guardarIdentidadCuentaDemo } from '@/lib/demoAccountIdentity'
-import { cambiosIdentidad, formularioIdentidad } from '@/lib/identidadCuenta'
+import { cambiosIdentidad, formularioIdentidad, nombreParaNegocio } from '@/lib/identidadCuenta'
 
 // Datos de la tienda. Dos modos:
 //  - tarjeta (por defecto): lectura + «Editar» en la misma tarjeta (#298);
@@ -156,8 +156,10 @@ export default function IdentidadCuenta({ onReauthValid, onGuardado, tenant, mod
 
       {editando && (
         <form onSubmit={guardar} className="space-y-3" data-testid="datos-tienda-form">
-          {/* #298: formulario en 2 columnas; la dirección va a ancho completo. */}
-          <div className={GRILLA_DOS_COLUMNAS}>
+          {/* #298: formulario en 2 columnas; la dirección va a ancho completo.
+              En la ventana (512 px) va en una columna: con dos, el teléfono no
+              entra y el código de país queda partido arriba del número. */}
+          <div className={enVentana ? 'grid gap-3 [&_*]:max-w-none' : GRILLA_DOS_COLUMNAS}>
             {ver('name') && <FormField label="Nombre de la tienda" htmlFor="edit-nombre">
               <Input id="edit-nombre" disabled={busy} value={form?.name || ''} onChange={event => editar({ name: event.target.value, nameOfficial: null })} placeholder="Nombre de la tienda" />
             </FormField>}
@@ -165,7 +167,7 @@ export default function IdentidadCuenta({ onReauthValid, onGuardado, tenant, mod
               <EmailField id="edit-correo" disabled={busy} value={form?.email || ''} onChange={value => editar({ email: value })} placeholder="Correo de la empresa" />
             </FormField>}
             {ver('ruc') && <FormField label="RUC" htmlFor="edit-ruc">
-              <RucField id="edit-ruc" value={form?.ruc || ''} onChange={ruc => editar({ ruc, nameOfficial: null })} onAplicar={(datos) => { tocado.current = true; setForm(current => ({ ...current, name: datos.nameOfficial ?? datos.name ?? current.name, nameOfficial: datos.nameOfficial ?? datos.name, ruc: datos.fullRuc || current.ruc })) }} disabled={busy} esDemo={esDemo} placeholder="RUC del negocio (opcional)" autoComplete="off" />
+              <RucField id="edit-ruc" value={form?.ruc || ''} onChange={ruc => editar({ ruc, nameOfficial: null })} onAplicar={(datos) => { const antes = form; tocado.current = true; setForm(current => ({ ...current, name: nombreParaNegocio(datos, current.name), nameOfficial: datos.nameOfficial ?? datos.name, ruc: datos.fullRuc || current.ruc })); return () => setForm(antes) }} disabled={busy} esDemo={esDemo} placeholder="RUC del negocio (opcional)" autoComplete="off" />
             </FormField>}
             {ver('phone') && <FormField label="Teléfono">
               <PhoneField disabled={busy} countryCode={form?.countryCode || '+595'} phone={form?.phone || ''} onCountryCodeChange={countryCode => editar({ countryCode })} onChange={phone => editar({ phone })} placeholder="Teléfono del negocio" />
@@ -179,10 +181,16 @@ export default function IdentidadCuenta({ onReauthValid, onGuardado, tenant, mod
           </div>
           <EstadoGuardado testId="datos-tienda-estado" estado={guardado.estado} />
           {error && <Aviso tono="error">{error}</Aviso>}
-          {enVentana && !hayCambios && (
-            <div className="flex justify-end"><Button type="button" variant="ghost" onClick={cancelar} disabled={busy}>Cancelar</Button></div>
+          {/* En la ventana el pie es siempre el mismo: Cancelar y Guardar (este
+              último solo se habilita con cambios). */}
+          {enVentana && (
+            <div data-testid="datos-tienda-pie" className="flex items-center justify-end gap-2 border-t border-ink-600 pt-3">
+              {hayCambios && <span className="mr-auto text-xs text-mute">Tenés cambios sin guardar.</span>}
+              <Button type="button" variant="ghost" onClick={cancelar} disabled={busy}>Cancelar</Button>
+              <Button type="submit" disabled={busy || !hayCambios}>{busy ? 'Guardando…' : 'Guardar cambios'}</Button>
+            </div>
           )}
-          {hayCambios && (
+          {!enVentana && hayCambios && (
             <div data-testid="datos-tienda-barra" className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ink-600 bg-ink-800 px-3 py-2 shadow-lg shadow-black/10">
               <span className="text-xs text-mute">Tenés cambios sin guardar.</span>
               <span className="flex items-center gap-2">

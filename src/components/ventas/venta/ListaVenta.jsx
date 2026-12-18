@@ -1,3 +1,4 @@
+import { ReceiptText } from 'lucide-react'
 import FilaVenta from './FilaVenta'
 import { separarColor } from '@/utils/colores'
 
@@ -22,21 +23,23 @@ export default function ListaVenta({
   }
 
   if (!items.length) {
+    // Ticket vacío: un estado calmo (ícono, una línea y el atajo), sin listas
+    // de consejos. Compartir el carrito vive en la fila de acciones del ticket.
     return (
-      <div className="px-4 py-8 text-center text-sm text-mute">
+      <div data-carrito-vacio className="pos-tk-vacio px-4 py-8 text-center text-sm text-mute md:flex md:flex-col md:items-center md:justify-center md:gap-2 md:py-10">
+        <span aria-hidden="true" className="pos-tk-vacio-icono hidden h-12 w-12 items-center justify-center rounded-full md:inline-flex">
+          <ReceiptText className="h-6 w-6" strokeWidth={1.5} />
+        </span>
         <p>Tocá un producto o buscá para empezar.</p>
-        <details className="inicio-disclosure text-xs"><summary>Compartir este carrito</summary>
-        <p>
-          Este carrito es tuyo (privado de tu sesión). Para pasarlo a otra persona, usá
-          «Suspender venta»: queda en Ventas suspendidas, compartidas con el equipo.
+        <p className="pos-tk-vacio-atajo hidden text-xs md:block">
+          Con productos cargados, <kbd>F2</kbd> cobra.
         </p>
-        </details>
       </div>
     )
   }
 
   return (
-    <div className="divide-y divide-ink-600">
+    <div className="pos-tk-lineas divide-y divide-ink-600">
       {items.map(it => (
         <FilaVenta
           key={it.key}

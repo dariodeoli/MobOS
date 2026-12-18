@@ -7,12 +7,12 @@ import { copiarAlPortapapeles } from '@/utils/portapapeles'
 import { getProductos } from '@/lib/storage'
 import { gs, num } from '@/utils/calculos'
 import { codigoPedido } from '@/utils/pedido'
-import { Aviso, Button, DocumentoImpresion, EmptyState, FormActions, FormField, Input, Modal, MoneyInput, Textarea, MenuDesplegable } from '@/components/ui'
-import VentanaDetalle from '@/components/shared/VentanaDetalle'
+import { Aviso, Button, DocumentoImpresion, EmptyState, FormField, Input, MoneyInput, Stat, Textarea, MenuDesplegable } from '@/components/ui'
+import { FormActions } from '@/components/shared/popupKit'
+import Popup from '@/components/shared/Popup'
 import EmailField from '@/components/shared/EmailField'
 import CompartirPdf from '@/components/shared/CompartirPdf'
 import Icon from '@/components/shared/Icon'
-import SearchField from '@/components/shared/SearchField'
 import ProductCombobox from '@/components/shared/ProductCombobox'
 import Cronologia from '@/components/shared/Cronologia'
 import { buildProformaHtml, printProformaReceipt, printQuoteReceipt, quoteUrlFor } from '@/components/shared/OrderReceipt'
@@ -22,20 +22,36 @@ import { ticketProforma } from '@/lib/printing/tickets'
 import { cn } from '@/lib/utils'
 import { fechaDia } from '@/utils/fecha'
 import FichaClienteModal from '@/components/customers/FichaClienteModal'
-import { resources } from '@/lib/api'
+import { api, resources } from '@/lib/api'
 import { useBusquedaDiferida } from '@/hooks/useBusquedaDiferida'
 import { internationalPhone, whatsappUrl } from '@/utils/telefono'
-import { mensajeCotizacion } from '@/lib/mensajeCotizacion'
+import { AVISO_VALOR_ESTIMADO, faltanteCotizacion, mensajeCotizacion, nombreEquipoEntrega } from '@/lib/mensajeCotizacion'
+import ModeloCatalogoField from '@/components/shared/ModeloCatalogoField'
+import { CONDICIONES_TOMA } from '@/lib/valoresToma'
+import { useValoresDeModelo } from '@/hooks/useValoresDeModelo'
+import { plantillasDemo } from '@/lib/demo/plantillas'
+import { canalDe } from '@/lib/whatsappPlantillas'
+import { valorSugerido } from '@/utils/tradeInCheckout'
+import { useModulos } from '@/lib/useModulos'
+import { modeloApple } from '../../../backend/lib/catalogo-apple.mjs'
+import AvisarPorCorreo from '@/components/shared/AvisarPorCorreo'
+import { PLANTILLA_COTIZACION } from '@/lib/avisos'
 import { documentoAPdf, nombrePdfDocumento } from '@/lib/printing/pdfDocumento'
 import { compartirArchivo, puedeCompartirArchivo } from '@/lib/printing/compartirDocumento'
 import { descargarArchivo } from '@/utils/descargarArchivo'
 import { cotizacionUrlFor, estadoCotizacion } from '@/lib/cotizaciones'
+import { solicitarCorreoDemo } from '@/lib/demoCorreo'
+import { itemsParaCorreoDemo, payloadCorreoDemo } from '@/lib/demoCorreoRequest'
 import { listDemoCotizaciones, historialDemoCotizacion, actualizarDemoCotizacion, crearDemoCotizacion } from '@/lib/demoCotizaciones'
 import { convertirDemoCotizacion } from '@/lib/demoCotizacionConversion'
 import { SellerFeedback, SellerSection, useSellerData } from './SellerData'
 import Toolbar from '@/components/shared/Toolbar'
-import StatusChip from '@/components/shared/StatusChip'
+import SearchField from '@/components/shared/SearchField'
 import ChipsFiltro from './ChipsFiltro'
+import StatGrid from '@/components/shared/StatGrid'
+import '@/components/shared/gestionProfundo.css'
+import StatusChip from '@/components/shared/StatusChip'
+import SelectorResultadoCompacto from '@/components/shared/SelectorResultadoCompacto'
 import { ROTULO_DATO } from '@/components/shared/tabla'
 import { GRILLA_DOS_COLUMNAS, PIE_ACCIONES } from '@/components/shared/formulario'
 import { quoteActions } from '@/lib/ventasF3'
@@ -63,7 +79,7 @@ const GRID = 'ventas-f3-quote-grid'
 const fechaCorta = (value) => {
   const date = new Date(value)
   if (!value || Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString('es-PY', { day: '2-digit', month: 'short' }).replace('.', '')
+  return date.toLocaleDateString('es-PY', { day: '2-digit', month: 'short' }).replace('.', '').replace('-', ' ')
 }
 // Vencimiento relativo: es lo que se mira para apurar la venta. La fecha exacta
 // queda en el title.
@@ -91,7 +107,7 @@ function PreviaCotizacion({ open, onClose, cotizacion, emisor, etiquetaCerrar = 
   const subtotal = Number(cotizacion.subtotalPyg ?? items.reduce((suma, fila) => suma + fila.subtotal, 0))
   const descuento = Number(cotizacion.discountPyg || 0)
   return (
-    <VentanaDetalle className="ventas-f3 ventas-f3-dialog" open={open} onClose={onClose} title="Vista previa de la cotización" size="xl">
+    <Popup className="ventas-f3 ventas-f3-dialog" open={open} onClose={onClose} title="Vista previa de la cotización" tamano="xl">
       <div className="space-y-3" data-testid="cotizacion-previa">
         <p className="text-xs text-mute">Así se ve el documento que revisa y aprueba el cliente.</p>
         <div className="overflow-x-auto rounded-xl border border-ink-600 bg-white">
@@ -108,7 +124,7 @@ function PreviaCotizacion({ open, onClose, cotizacion, emisor, etiquetaCerrar = 
             ]}
             detalle={items}
             liquidacion={{ subtotal, descuento, total: Number(cotizacion.totalPyg ?? Math.max(0, subtotal - descuento)) }}
-            notas={cotizacion.notes || null}
+            notas={[cotizacion.notes, cotizacion.tradeIn?.model ? `Equipo que entrega el cliente: ${nombreEquipoEntrega(cotizacion.tradeIn)}. Valor estimado: ${gs(cotizacion.tradeIn.estimatedValuePyg)}. Faltante a pagar: ${gs(faltanteCotizacion(cotizacion.totalPyg, cotizacion.tradeIn))}. ${AVISO_VALOR_ESTIMADO}` : ''].filter(Boolean).join('\n') || null}
             moneda="PYG"
             simbolo="Gs."
           />
@@ -117,7 +133,7 @@ function PreviaCotizacion({ open, onClose, cotizacion, emisor, etiquetaCerrar = 
           <Button type="button" variant="outline" onClick={onClose}>{etiquetaCerrar}</Button>
         </FormActions>
       </div>
-    </VentanaDetalle>
+    </Popup>
   )
 }
 
@@ -162,10 +178,23 @@ export default function SellerQuotes() {
   const [correoEnviado, setCorreoEnviado] = useState(false)
   const [form, setForm] = useState({ customerName: '', customerId: '', validUntil: '', notes: '', discountPyg: '' })
   const [clientes, setClientes] = useState([])
+  const [clienteSeleccionado, setClienteSeleccionado] = useState(null)
+  const clienteInputRef = useRef(null)
   // Alta rápida del cliente sin salir de la cotización (#260).
   const [fichaAbierta, setFichaAbierta] = useState(false)
   const clienteTimer = useRef(null)
   const [items, setItems] = useState([emptyItem()])
+  // Equipo que entrega el cliente (módulo Trade-In): el valor sale de la tabla de valores de toma de la empresa.
+  const tomaActiva = useModulos().activo('tradein')
+  const [equipo, setEquipo] = useState(null)
+  const equipoCatalogo = equipo ? modeloApple(equipo.model) : null
+  const equipoNombre = equipo ? (equipoCatalogo?.nombre || equipo.model).trim() : ''
+  const { valores: valoresEquipo, estado: estadoEquipo } = useValoresDeModelo(equipoNombre, { demo: esDemo, activo: Boolean(equipo) })
+  const equipoValor = equipo ? valorSugerido(valoresEquipo, equipoNombre, equipo.condition, equipo.storage) : null
+  const equipoNecesitaCapacidad = Boolean(equipoCatalogo?.capacidades.length)
+  const tradeInBorrador = equipo && equipoValor && equipoNombre && (!equipoNecesitaCapacidad || equipo.storage)
+    ? { model: equipoNombre, storage: equipo.storage || '', condition: equipo.condition, estimatedValuePyg: Number(equipoValor.baseValuePyg), maxValuePyg: equipoValor.maxValuePyg != null ? Number(equipoValor.maxValuePyg) : null }
+    : null
   // #314: error adentro del modal (el Aviso de la página queda detrás del
   // overlay) y vistas previas del documento (borrador y cotización guardada).
   const [crearError, setCrearError] = useState('')
@@ -199,6 +228,7 @@ export default function SellerQuotes() {
     subtotalPyg: itemsValidos.reduce((suma, item) => suma + num(item.quantity) * num(item.unitPricePyg), 0),
     discountPyg: num(form.discountPyg),
     totalPyg: Math.max(0, total),
+    ...(tradeInBorrador ? { tradeIn: tradeInBorrador } : {}),
   }
 
   async function accion(operacion, exito) {
@@ -214,6 +244,7 @@ export default function SellerQuotes() {
   // convertirla en pedido el cliente viaja con ella. El texto libre sigue
   // sirviendo para cotizar a alguien que todavía no es cliente.
   function buscarCliente(texto) {
+    setClienteSeleccionado(null)
     setForm(current => ({ ...current, customerName: texto, customerId: '' }))
     if (clienteTimer.current) clearTimeout(clienteTimer.current)
     clienteTimer.current = setTimeout(async () => {
@@ -228,6 +259,7 @@ export default function SellerQuotes() {
     event.preventDefault()
     if (busy) return
     if (!form.customerName.trim() || !itemsValidos.length) { setCrearError('Indicá el cliente y al menos un ítem válido.'); return }
+    if (equipo && !tradeInBorrador) { setCrearError(equipoValor === null && equipoNombre && (!equipoNecesitaCapacidad || equipo.storage) ? 'No hay un valor de toma cargado para ese equipo: cargalo en Trade-in › Valores de toma o quitá el equipo.' : 'Completá el modelo, la capacidad y la condición del equipo que entrega el cliente, o quitalo.'); return }
     setBusy(true); setCrearError('')
     const datos = {
       customerName: form.customerName.trim(),
@@ -236,14 +268,25 @@ export default function SellerQuotes() {
       notes: form.notes.trim() || undefined,
       discountPyg: num(form.discountPyg),
       items: itemsValidos.map(item => ({ ...(item.productId ? { productId: item.productId } : {}), description: item.description.trim(), quantity: num(item.quantity), unitPricePyg: num(item.unitPricePyg) })),
+      // El servidor toma el valor de su tabla: solo viaja qué equipo es.
+      ...(tradeInBorrador ? { tradeIn: esDemo ? tradeInBorrador : { model: tradeInBorrador.model, storage: tradeInBorrador.storage, condition: tradeInBorrador.condition } } : {}),
     }
     try {
       // #314: en demo la cotización vive en el navegador y recorre el mismo
       // pipeline (enviar → aceptar → convertir) que la cuenta real.
-      if (esDemo) crearDemoCotizacion({ ...datos, validUntil: datos.validUntil || null })
+      let creada = null
+      if (esDemo) creada = crearDemoCotizacion({ ...datos, validUntil: datos.validUntil || null })
       else await resources.quotes.create(datos)
-      setForm({ customerName: '', customerId: '', validUntil: '', notes: '', discountPyg: '' }); setClientes([]); setItems([emptyItem()]); setCrearOpen(false)
+      setForm({ customerName: '', customerId: '', validUntil: '', notes: '', discountPyg: '' }); setClienteSeleccionado(null); setClientes([]); setItems([emptyItem()]); setEquipo(null); setCrearOpen(false)
       setNotice('Cotización creada. Podés enviarla y convertirla en pedido cuando el cliente acepte.')
+      // Correo real de la demo: si el cliente elegido tiene correo, le llega la cotización.
+      const correoCliente = String(clienteSeleccionado?.email || '').trim()
+      if (esDemo && creada && correoCliente) {
+        solicitarCorreoDemo(payloadCorreoDemo({
+          kind: 'quote', numero: creada.number, email: correoCliente, cliente: datos.customerName,
+          items: itemsParaCorreoDemo(datos.items), descuento: datos.discountPyg, validUntil: creada.validUntil,
+        })).then(({ aviso }) => { if (aviso) setNotice(`Cotización creada. ${aviso.tipo === 'success' ? aviso.titulo : `${aviso.titulo}: ${aviso.detalle}`}`) })
+      }
       await data.refresh()
     } catch (cause) {
       setCrearError(cause?.message || 'No se pudo crear la cotización.')
@@ -256,15 +299,17 @@ export default function SellerQuotes() {
       else await resources.quotes.update({ id: row.id, status })
     }, mensaje)
   }
+  // El equipo que entrega el cliente se revalida en persona (color, batería, fallas, IMEI) y su valor puede variar.
+  const avisoRevalidar = row => (row.tradeIn?.model ? ` El equipo (${nombreEquipoEntrega(row.tradeIn)}) se revalida al recibirlo en la tienda: el valor estimado puede variar.` : '')
   const convertir = row => accion(async () => {
     if (esDemo) {
       const pedido = convertirDemoCotizacion(row.id, { vendedorId: sesion?.vendedorId, vendedorNombre: sesion?.nombre })
       if (!pedido?.orderNumber) throw new Error('No se pudo convertir la cotización.')
-      setNotice(`Cotización ${row.number} convertida en el pedido ${codigoPedido(pedido.orderNumber)} (queda pendiente de cobro en Pedidos).`)
+      setNotice(`Cotización ${row.number} convertida en el pedido ${codigoPedido(pedido.orderNumber)} (queda pendiente de cobro en Pedidos).${avisoRevalidar(row)}`)
       return
     }
     const order = await resources.quotes.convert(row.id)
-    setNotice(`Cotización ${row.number} convertida en el pedido ${codigoPedido(order.orderNumber)} (queda pendiente de cobro en Pedidos).`)
+    setNotice(`Cotización ${row.number} convertida en el pedido ${codigoPedido(order.orderNumber)} (queda pendiente de cobro en Pedidos).${avisoRevalidar(row)}`)
   }, '')
 
   // Enlace/QR del cliente: el vendedor lo comparte y el cliente acepta o
@@ -348,6 +393,32 @@ export default function SellerQuotes() {
     }
   }
 
+  // Texto listo para WhatsApp: sale de la plantilla editable «Cotización enviada» (Mensajes) y se
+  // arma por adelantado para copiarlo en el gesto del toque (Safari/iOS no deja copiar tras un await).
+  async function armarTextoWhatsApp(cotizacion) {
+    let plantilla = ''
+    try {
+      const lista = esDemo ? plantillasDemo('ORDERS') : await api.get('/api/message-templates?category=ORDERS')
+      plantilla = (Array.isArray(lista) ? lista : []).find(item => item.key === PLANTILLA_COTIZACION && canalDe(item) === 'whatsapp' && item.isActive !== false)?.body || ''
+    } catch { /* si no carga la plantilla, sale la de fábrica */ }
+    const url = esDemo ? enlaceDemoCotizacion(cotizacion) : quoteUrlFor(cotizacion.publicToken)
+    return mensajeCotizacion(cotizacion, { enlace: url, plantilla, tienda: { nombre: emisor.nombre, direccion: emisor.direccion, telefono: emisor.telefono } })
+  }
+  const [textoWa, setTextoWa] = useState('')
+  useEffect(() => {
+    if (!enlace) { setTextoWa(''); return undefined }
+    let vigente = true
+    armarTextoWhatsApp(enlace).then(texto => { if (vigente) setTextoWa(texto) })
+    return () => { vigente = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enlace, esDemo])
+  async function copiarTexto() {
+    if (!textoWa) return
+    if (isNativeIOS()) { if (!(await compartirNativo({ titulo: `Cotización ${enlace?.number || ''}`, texto: textoWa, dialogo: 'Compartir cotización' }))) setEnlaceError('No se pudo compartir el texto.'); return }
+    setEnlaceError('')
+    if (await copiarAlPortapapeles(textoWa)) setNotice('Texto copiado: pegalo en WhatsApp.'); else setEnlaceError('No se pudo copiar el texto.')
+  }
+
   async function copiarEnlace() {
     const url = esDemo ? enlaceDemoCotizacion(enlace) : quoteUrlFor(enlace?.publicToken)
     if (!url) return
@@ -385,7 +456,7 @@ export default function SellerQuotes() {
     setEnlaceError('')
     try {
       const url = esDemo ? enlaceDemoCotizacion(enlace) : quoteUrlFor(enlace.publicToken)
-      const mensaje = mensajeCotizacion(enlace, { enlace: url })
+      const mensaje = await armarTextoWhatsApp(enlace)
       const blob = await documentoAPdf(await buildProformaHtml(enlace, { format: 'a4', enlace: url }), { formato: 'a4' })
       if (!blob?.size) throw new Error('No se pudo preparar el PDF.')
       const archivo = new File([blob], nombrePdfDocumento(`cotizacion-${enlace.number || ''}`), { type: 'application/pdf' })
@@ -416,7 +487,7 @@ export default function SellerQuotes() {
   }
 
   return (
-    <div className="ventas-f3" data-testid="ventas-cotizaciones-f3">
+    <div className="gp ventas-f3" data-testid="ventas-cotizaciones-f3">
       <SellerSection title="Cotizaciones">
         <Toolbar
           label="Acciones de Cotizaciones"
@@ -449,6 +520,13 @@ export default function SellerQuotes() {
             </Button>
           }
         />
+        {!data.loading && !data.error && rows.length > 0 && (
+          <StatGrid testId="cotizaciones-resumen" etiqueta="Resumen de cotizaciones">
+            <Stat compact label="En esta vista" valor={rows.length} />
+            <Stat compact label="Total cotizado" valor={gs(rows.reduce((suma, row) => suma + Number(row.totalPyg || 0), 0))} />
+            <Stat compact label="Vencen en 2 días o menos" valor={rows.filter(row => vencimiento(row).urgente).length} valorClassName={rows.some(row => vencimiento(row).urgente) ? 'text-warn' : 'text-mute'} />
+          </StatGrid>
+        )}
         {notice && <Aviso tono="ok">{notice}</Aviso>}
         {error && <Aviso tono="error">{error}</Aviso>}
         <SellerFeedback {...data} empty={false} />
@@ -468,8 +546,8 @@ export default function SellerQuotes() {
                 const estado = esDemo ? estadoCotizacion(row) : row.status
                 const [label, tone] = STATUS[estado] || [estado || row.status, 'neutral']
                 const cliente = row.customerName || row.customer?.name || 'Sin cliente'
-                const articulos = (row.items || [])
-                  .map(item => `${item.quantity} × ${item.description}`)
+                const articulos = [...(row.items || []).map(item => `${item.quantity} × ${item.description}`), row.tradeIn?.model ? `Entrega: ${nombreEquipoEntrega(row.tradeIn)}` : '']
+                  .filter(Boolean)
                   .join(' · ')
                 // Una sola referencia visual: primer artículo vinculado, sin
                 // adivinar productos por descripción ni alterar el orden del resumen.
@@ -542,7 +620,7 @@ export default function SellerQuotes() {
                       {gs(row.totalPyg)}
                     </span>
                     <div
-                      className="ventas-f3-quote-actions"
+                      className={cn('ventas-f3-quote-actions', !row.order && !actions.send && !actions.convert && !actions.link && 'ventas-f3-quote-actions--solo')}
                       onClickCapture={event => {
                         // Capture a persistent return target before the menu item unmounts.
                         // The menu's deferred focus cannot establish the modal's opener.
@@ -633,19 +711,28 @@ export default function SellerQuotes() {
             </button>
           </div>
         )}
-    <Modal
+    <Popup
       className="ventas-f3 ventas-f3-dialog"
       open={crearOpen}
       onClose={() => !busy && setCrearOpen(false)}
       title="Nueva cotización"
-      size="amplio"
+      tamano="lg"
       dirty={Boolean(form.customerName.trim() || form.notes.trim() || form.discountPyg || items.some(item => item.description.trim() || item.productId))}
     >
-      <form id="cotizacion-form" onSubmit={crear} className="space-y-4" noValidate>
-        <div className={GRILLA_DOS_COLUMNAS}>
+      <form id="cotizacion-form" onSubmit={crear} className="min-w-0 space-y-4" noValidate>
+        <div className={cn(GRILLA_DOS_COLUMNAS, 'min-w-0')}>
           <FormField label="Cliente" htmlFor="cotizacion-cliente" hint="Buscá una ficha o escribí el nombre: el texto libre cotiza a alguien que todavía no es cliente.">
             <div className="relative">
-              <Input id="cotizacion-cliente" required maxLength={200} autoComplete="off" value={form.customerName} onChange={event => buscarCliente(event.target.value)} placeholder="Nombre, teléfono, CI/RUC o correo" />
+              {clienteSeleccionado ? <SelectorResultadoCompacto
+                nombre={clienteSeleccionado.name || clienteSeleccionado.nombre}
+                detalles={[clienteSeleccionado.document ? `CI/RUC ${clienteSeleccionado.document}` : '', clienteSeleccionado.phone ? `+${internationalPhone(clienteSeleccionado.phone, clienteSeleccionado.countryCode)}` : ''].filter(Boolean)}
+                chips={[clienteSeleccionado.stats?.orderCount ? `${clienteSeleccionado.stats.orderCount} pedidos` : '', clienteSeleccionado.stats?.lastOrderAt ? `Última compra ${fechaDia(clienteSeleccionado.stats.lastOrderAt)}` : '']}
+                onCambiar={() => { setClienteSeleccionado(null); requestAnimationFrame(() => clienteInputRef.current?.focus()) }}
+                onQuitar={() => { setClienteSeleccionado(null); setForm(current => ({ ...current, customerId: '', customerName: '' })); requestAnimationFrame(() => clienteInputRef.current?.focus()) }}
+                etiquetaCambiar="Cambiar cliente"
+                etiquetaQuitar="Quitar cliente"
+                testId="cotizacion-cliente-seleccionado"
+              /> : <Input ref={clienteInputRef} id="cotizacion-cliente" required maxLength={200} autoComplete="off" value={form.customerName} onChange={event => buscarCliente(event.target.value)} placeholder="Nombre, teléfono, CI/RUC o correo" />}
               <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
                 {/* Consumidor final (#260/#314): opción explícita de cotizar sin ficha. */}
                 <button
@@ -653,7 +740,7 @@ export default function SellerQuotes() {
                   data-testid="cotizacion-consumidor-final"
                   aria-pressed={esConsumidorFinal}
                   className={cn('rounded-lg border px-2 py-0.5 font-semibold transition', esConsumidorFinal ? 'border-fono/50 bg-fono/10 text-fono-light' : 'border-ink-500 text-mute hover:border-fono hover:text-fore')}
-                  onClick={() => { setForm(current => ({ ...current, customerName: 'Consumidor final', customerId: '' })); setClientes([]) }}
+                  onClick={() => { setClienteSeleccionado(null); setForm(current => ({ ...current, customerName: 'Consumidor final', customerId: '' })); setClientes([]) }}
                 >
                   Cotizar a consumidor final (sin ficha)
                 </button>
@@ -663,7 +750,7 @@ export default function SellerQuotes() {
                 <ul className="absolute z-10 mt-1 max-h-52 w-full overflow-auto rounded-xl border border-ink-500 bg-ink-800 shadow-xl" data-testid="cotizacion-clientes">
                   {clientes.slice(0, 6).map(cliente => (
                     <li key={cliente.id}>
-                      <button type="button" className="flex w-full items-baseline justify-between gap-3 overflow-hidden px-3 py-2 text-left text-sm transition hover:bg-ink-700" onClick={() => { setForm(current => ({ ...current, customerId: cliente.id, customerName: cliente.name })); setClientes([]) }}>
+                      <button type="button" className="flex w-full items-baseline justify-between gap-3 overflow-hidden px-3 py-2 text-left text-sm transition hover:bg-ink-700" onClick={() => { setForm(current => ({ ...current, customerId: cliente.id, customerName: cliente.name })); setClienteSeleccionado(cliente); setClientes([]) }}>
                         <span className="min-w-0 flex-1 truncate font-medium text-fore">{cliente.name}</span>
                         <span className="max-w-[60%] shrink-0 truncate text-xs text-mute">{[cliente.phone ? `+${internationalPhone(cliente.phone, cliente.countryCode)}` : '', cliente.document ? `CI/RUC ${cliente.document}` : '', cliente.stats?.lastOrderAt ? `última compra ${fechaDia(cliente.stats.lastOrderAt)}` : ''].filter(Boolean).join(' · ')}</span>
                       </button>
@@ -713,14 +800,52 @@ export default function SellerQuotes() {
               )}
             </div>
           ))}
-          <Button type="button" variant="outline" onClick={() => setItems(list => [...list, emptyItem()])}>+ Agregar ítem</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => setItems(list => [...list, emptyItem()])}>+ Agregar ítem</Button>
+            {tomaActiva && !equipo && <Button type="button" variant="outline" data-testid="cotizacion-agregar-equipo" onClick={() => setEquipo({ model: '', storage: '', condition: 'USED' })}><Icon name="refresh" className="h-4 w-4" />Equipo que entrega el cliente</Button>}
+          </div>
         </div>
+        {tomaActiva && equipo && <section className="space-y-3 rounded-xl border border-fono/25 bg-fono/[.04] p-3" data-testid="cotizacion-equipo" aria-label="Equipo que entrega el cliente">
+          <div className="flex items-center justify-between gap-2">
+            <p className={ROTULO_DATO}>Equipo que entrega el cliente</p>
+            <button type="button" aria-label="Quitar el equipo que entrega el cliente" title="Quitar equipo" className="grid h-11 w-11 place-items-center rounded-lg text-bad transition hover:bg-bad/10" onClick={() => setEquipo(null)}><Icon name="close" className="h-4 w-4" /></button>
+          </div>
+          <FormField label="Modelo" htmlFor="cotizacion-equipo-modelo">
+            <ModeloCatalogoField id="cotizacion-equipo-modelo" value={equipo.model} onChange={model => setEquipo(actual => ({ ...actual, model, storage: modeloApple(model)?.capacidades.length === 1 ? modeloApple(model).capacidades[0] : '' }))} />
+          </FormField>
+          <div className={GRILLA_DOS_COLUMNAS}>
+            <FormField label="Capacidad" htmlFor="cotizacion-equipo-capacidad">
+              {equipoCatalogo
+                ? (equipoNecesitaCapacidad
+                  ? <ChipsFiltro etiqueta="Capacidad del equipo" opciones={equipoCatalogo.capacidades.map(capacidad => [capacidad, capacidad])} valor={equipo.storage} onChange={storage => setEquipo(actual => ({ ...actual, storage }))} />
+                  : <Input id="cotizacion-equipo-capacidad" readOnly disabled value="Sin capacidad" />)
+                : <Input id="cotizacion-equipo-capacidad" maxLength={60} value={equipo.storage} onChange={event => setEquipo(actual => ({ ...actual, storage: event.target.value }))} placeholder="Ej. 128GB (opcional)" />}
+            </FormField>
+            <FormField label="Condición" htmlFor="cotizacion-equipo-condicion">
+              <ChipsFiltro etiqueta="Condición del equipo" opciones={CONDICIONES_TOMA} valor={equipo.condition} onChange={condition => setEquipo(actual => ({ ...actual, condition }))} />
+            </FormField>
+          </div>
+          <p className="text-xs text-mute" role="status" data-testid="cotizacion-equipo-valor">
+            {estadoEquipo === 'buscando' ? 'Buscando el valor de toma…'
+              : tradeInBorrador ? <>Valor estimado de toma: <b className="tabular-nums text-fono-light">{gs(tradeInBorrador.estimatedValuePyg)}</b>{tradeInBorrador.maxValuePyg && tradeInBorrador.maxValuePyg !== tradeInBorrador.estimatedValuePyg ? <span> · hasta {gs(tradeInBorrador.maxValuePyg)}</span> : null}</>
+                : equipoNombre.length < 2 ? 'Buscá el modelo para ver el valor de toma.'
+                  : equipoNecesitaCapacidad && !equipo.storage ? 'Elegí la capacidad para ver el valor de toma.'
+                    : estadoEquipo === 'error' ? 'No se pudo consultar el valor de toma.' : 'Sin valor de toma cargado para ese equipo, capacidad y condición.'}
+          </p>
+          <p className="text-[11px] text-mute">{AVISO_VALOR_ESTIMADO}</p>
+        </section>}
         <div className={GRILLA_DOS_COLUMNAS}>
           <FormField label="Descuento (Gs)">
             <MoneyInput value={form.discountPyg} onValueChange={value => setForm(current => ({ ...current, discountPyg: value === '' ? '' : String(value) }))} placeholder="0" aria-label="Descuento de la cotización" />
           </FormField>
           <div className="flex items-end">
-            <div className="w-full rounded-xl border border-ink-600 bg-ink-800/60 px-3 py-2 text-sm" data-testid="cotizacion-total">Total: <b className="tabular-nums text-fono-light">{gs(Math.max(0, total))}</b></div>
+            <div className="w-full space-y-0.5 rounded-xl border border-ink-600 bg-ink-800/60 px-3 py-2 text-sm" data-testid="cotizacion-total">
+              <p>Total: <b className="tabular-nums text-fono-light">{gs(Math.max(0, total))}</b></p>
+              {tradeInBorrador && <>
+                <p className="text-xs text-mute" data-testid="cotizacion-descuento-equipo">Equipo que entrega (estimado): −{gs(tradeInBorrador.estimatedValuePyg)}</p>
+                <p data-testid="cotizacion-faltante">Faltante a pagar: <b className="tabular-nums text-ok">{gs(faltanteCotizacion(Math.max(0, total), tradeInBorrador))}</b></p>
+              </>}
+            </div>
           </div>
         </div>
         <FormField label="Notas">
@@ -735,19 +860,19 @@ export default function SellerQuotes() {
           <Button type="submit" form="cotizacion-form" disabled={busy || !form.customerName.trim() || !itemsValidos.length}>{busy ? 'Guardando…' : 'Crear cotización'}</Button>
         </FormActions>
       </form>
-    </Modal>
+    </Popup>
     <FichaClienteModal
       open={fichaAbierta}
       nombreInicial={form.customerName.trim()}
       onClose={() => setFichaAbierta(false)}
-      onCreada={(ficha) => { setFichaAbierta(false); setForm(current => ({ ...current, customerId: ficha.id, customerName: ficha.name })); setClientes([]) }}
+      onCreada={(ficha) => { setFichaAbierta(false); setClienteSeleccionado(ficha); setForm(current => ({ ...current, customerId: ficha.id, customerName: ficha.name })); setClientes([]) }}
     />
-    <Modal className="ventas-f3 ventas-f3-dialog" open={historial !== null} onClose={() => setHistorial(null)} title={`Historial de ${historial?.number || 'cotización'}`} size="amplio">
+    <Popup className="ventas-f3 ventas-f3-dialog" open={historial !== null} onClose={() => setHistorial(null)} title={`Historial de ${historial?.number || 'cotización'}`} tamano="lg">
       {historial && (esDemo
         ? <Cronologia eventos={historialDemoCotizacion(historial.id)} vacio="Sin actividad" descripcionVacio="Los cambios de estado, el envío y la conversión en pedido de esta cotización demo aparecerán acá." />
         : <Cronologia endpoint={`/api/quotes/${historial.id}/history`} active={historial !== null} vacio="Sin actividad" descripcionVacio="Los cambios de estado, la conversión en pedido y las notas de esta cotización aparecerán acá." />)}
-    </Modal>
-    <Modal className="ventas-f3 ventas-f3-dialog" open={enlace !== null} onClose={() => { setEnlace(null); setQr(''); setEnlaceError('') }} title={`Enlace de ${enlace?.number || 'la cotización'}`}>
+    </Popup>
+    <Popup className="ventas-f3 ventas-f3-dialog" open={enlace !== null} onClose={() => { setEnlace(null); setQr(''); setEnlaceError('') }} title={`Enlace de ${enlace?.number || 'la cotización'}`}>
       <div className="space-y-4 text-center">
         <p className="text-sm text-mute">Compartí este enlace o QR con el cliente: revisa la <b>versión congelada</b> del presupuesto y la aprueba con un código enviado a su correo o teléfono. Recién al aprobar se genera el pedido.</p>
         {Number(enlace?.version) > 0 && <p data-testid="enlace-version" className="text-[11px] uppercase tracking-wider text-mute">Versión {enlace.version} congelada</p>}
@@ -767,19 +892,36 @@ export default function SellerQuotes() {
           {!esDemo && <Button type="button" variant="outline" disabled={enlaceBusy || !enlace} onClick={regenerarEnlace}><Icon name="refresh" className="h-4 w-4" />Regenerar</Button>}
           <Button type="button" disabled={enlaceBusy || !enlace} onClick={imprimirEnlace}><Icon name="printer" className="h-4 w-4" />Imprimir</Button>
           <Button type="button" variant="outline" disabled={enlaceBusy || !enlace} onClick={imprimirProforma}><Icon name="printer" className="h-4 w-4" />Proforma</Button>
+          <Button type="button" variant="outline" disabled={enlaceBusy || !enlace || !textoWa} onClick={copiarTexto} data-testid="cotizacion-copiar-texto"><Icon name={isNativeIOS() ? 'share' : 'copy'} className="h-4 w-4" />{isNativeIOS() ? 'Compartir texto' : 'Copiar texto'}</Button>
           <Button type="button" variant="success" disabled={enlaceBusy || !enlace} onClick={enviarWhatsApp} data-testid="cotizacion-whatsapp"><Icon name="send" className="h-4 w-4" />Enviar por WhatsApp</Button>
+          <AvisarPorCorreo
+            email={enlace?.customer?.email || enlace?.customerEmail}
+            category="ORDERS"
+            evento={PLANTILLA_COTIZACION}
+            disabled={enlaceBusy || !enlace}
+            demoCorreo={enlace ? { kind: 'quote', numero: enlace.number, cliente: enlace.customerName, items: itemsParaCorreoDemo(enlace.items), descuento: enlace.discountPyg, validUntil: enlace.validUntil } : null}
+            title={enlace?.customerName}
+            contexto={{
+              cliente: enlace?.customerName || enlace?.customer?.name || 'cliente',
+              nombre: enlace?.customerName || enlace?.customer?.name || 'cliente',
+              cotizacion: enlace?.number || '',
+              total: gs(Number(enlace?.totalPyg || 0)),
+              vigencia: enlace?.validUntil ? new Date(enlace.validUntil).toLocaleDateString('es-PY') : '',
+              enlace: enlaceUrl || '',
+            }}
+          />
           <CompartirPdf
             construirHtml={() => buildProformaHtml(enlace, { format: 'a4', enlace: enlaceUrl })}
             nombre={`cotizacion-${enlace?.number || ''}`}
             titulo={`Cotización ${enlace?.number || ''}`}
-            texto={[`Cotización ${enlace?.number || ''}`, enlace?.customerName, enlaceUrl].filter(Boolean).join(' · ')}
+            texto={textoWa || [`Cotización ${enlace?.number || ''}`, enlace?.customerName, enlaceUrl].filter(Boolean).join(' · ')}
             formato="a4"
             disabled={enlaceBusy || !enlace}
           />
         </div>
       </div>
-    </Modal>
-    <Modal className="ventas-f3 ventas-f3-dialog" open={correo !== null} onClose={() => { if (!correoBusy) { setCorreo(null); setCorreoError(''); setCorreoAviso('') } }} title={`Enviar ${correo?.number || 'la cotización'} por correo`}>
+    </Popup>
+    <Popup className="ventas-f3 ventas-f3-dialog" open={correo !== null} onClose={() => { if (!correoBusy) { setCorreo(null); setCorreoError(''); setCorreoAviso('') } }} title={`Enviar ${correo?.number || 'la cotización'} por correo`}>
       {correo && <div className="space-y-4">
         <p className="text-sm text-mute">{correo.customerId ? `El cliente recibe el detalle y el enlace para aceptarla o rechazarla, y el envío queda en el historial de la cotización y en su ficha.` : 'La cotización no está ligada a una ficha de cliente: indicá a qué correo enviarla (queda registrado en el historial).'}</p>
         {correo.customerId && !String(correo.customer?.email || '').trim() && <Aviso tono="warn">Este cliente todavía no tiene correo guardado: lo guardamos en su ficha al enviar.</Aviso>}
@@ -795,7 +937,7 @@ export default function SellerQuotes() {
           <Button type="button" disabled={correoBusy || !correoForm.to.trim()} onClick={() => enviarCorreo(false)}>{correoBusy ? 'Enviando…' : 'Enviar cotización'}</Button>
         </div>
       </div>}
-    </Modal>
+    </Popup>
     {/* #314: vista previa del borrador (antes de guardar) y de la cotización
         guardada (antes de enviarla). */}
     <PreviaCotizacion

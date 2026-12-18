@@ -17,8 +17,9 @@ import { num } from '@/utils/calculos'
 import { APP_NAME } from '@/lib/brand'
 import { api } from '@/lib/api'
 import { isDemoRuntime } from './demoMode'
+import { adsDemo, gastosDemo, PREFIJO_AD_DEMO, PREFIJO_GASTO_DEMO } from './demo/finanzas.js'
 import { tomarNumeroPedidoDemo, registrarNumerosUsadosDemo } from './demoTenant.js'
-import { marcarUnidadesVendidasDemo, listDemoUnits } from './demoInventory.js'
+import { marcarUnidadesVendidasDemo, liberarUnidadesVendidasDemo, listDemoUnits } from './demoInventory.js'
 import { guardarDemo, limpiarMemoriaDemo } from './demoStorage.js'
 import { ESTADOS_CELULAR, LINEUP_NUEVO, LINEUP_SEMINUEVO, MEDIOS_PAGO } from './catalog'
 import { guardarSnapshotCatalogo, leerSnapshotCatalogo, activarContextoSnapshots, invalidarSnapshotsPrivados, alInvalidarSnapshots, esDenegacionPrivada, permiteRespaldoOffline } from './offline/snapshot'
@@ -899,6 +900,10 @@ export function prepararDatosDemo() {
     const idsVentas = new Set(cache.ventas.map(actual => actual.id))
     cache.ventas = [...ventasDemo.filter(item => !idsVentas.has(item.id)), ...cache.ventas]
   }
+  // Gastos y publicidad con historia de varios meses, siempre relativa a hoy:
+  // se regeneran en cada arranque y no pisan lo que la persona cargue a mano.
+  cache.gastos = [...gastosDemo(), ...cache.gastos.filter(item => !String(item.id || '').startsWith(PREFIJO_GASTO_DEMO))]
+  cache.ads = [...adsDemo(), ...cache.ads.filter(item => !String(item.id || '').startsWith(PREFIJO_AD_DEMO))]
   // #404: fotos de muestra y categorías de accesorio (idempotente, no depende de la versión).
   cache.productos = conFotosDemo(cache.productos, (id, nombre, categoria, precioVenta, precioCosto, stock) => ({ ...producto(id, nombre, categoria, precioVenta, precioCosto, stock, {}), branchId: 'mobos-demo-central', precioMayorista: Math.round(precioVenta * 0.93) }))
   cache.config = {
@@ -975,7 +980,7 @@ export async function guardarOrdenApi(payload, opciones = {}) {
 function enriquecerVentaDemo(venta, prod) {
   venta.productoNombre = venta.productoNombre || prod?.nombre || ''
   venta.tenant = venta.tenant || { id: EMPRESA_DEMO.id, name: EMPRESA_DEMO.razonSocial, ruc: EMPRESA_DEMO.ruc, address: EMPRESA_DEMO.direccion, phone: EMPRESA_DEMO.telefono, email: EMPRESA_DEMO.email }
-  venta.customer = venta.customer || { id: venta.clienteId || null, name: venta.cliente || 'Consumidor final', phone: venta.clienteTelefono || '', address: venta.clienteDireccion || '', countryCode: '+595' }
+  venta.customer = venta.customer || { id: venta.clienteId || null, name: venta.cliente || 'Consumidor final', phone: venta.clienteTelefono || '', email: venta.clienteEmail || '', address: venta.clienteDireccion || '', countryCode: '+595' }
   const sucursal = SUCURSALES_DEMO.find(s => s.id === ctx.sucursalId) || SUCURSALES_DEMO[0]
   venta.branch = venta.branch || { id: sucursal.id, name: sucursal.name, address: sucursal.address, city: sucursal.city }
   venta.deliveryType = venta.deliveryType || (String(venta.entrega || '').toLowerCase().includes('delivery') ? 'DELIVERY' : 'RETIRO')
@@ -1063,6 +1068,30 @@ export function updateVenta(id, cambios) {
   if (isDemoRuntime && ('pagos' in cambios || 'totalPagado' in cambios)) sincronizarPedidoDemoConVenta(merged)
   logAuditoria('editar', merged, difs)
 }
+// Demo: vincula (o quita, con `ficha` nula) la ficha de cliente de un pedido.
+export function asignarClienteVenta(id, ficha) {
+  const nuevo = ficha
+    ? { id: ficha.id, name: ficha.name, phone: ficha.phone || '', countryCode: ficha.countryCode || '+595', email: ficha.email || '', document: ficha.document || '' }
+    : { id: null, name: 'Consumidor final', phone: '', email: '', document: '' }
+  updateVenta(id, { clienteId: nuevo.id, customerId: nuevo.id, cliente: ficha ? nuevo.name : '', customer: nuevo })
+}
+// Demo: anular un pedido lo deja CANCELLED, devuelve el stock y las unidades
+// (IMEI) y no deja saldo pendiente; los pagos quedan registrados.
+export function anularVenta(id, motivo = '') {
+  const v = cache.ventas.find(x => x.id === id)
+  if (!v || v.status === 'CANCELLED') return v
+  for (const item of stockDePedidoDemo(v)) moverStock(item.productoId, item.quantity)
+  if (isDemoRuntime) {
+    const seriales = v.seriales || v.serials || (v.items || []).flatMap(item => item.serials || item.seriales || [])
+    if (Array.isArray(seriales) && seriales.length) {
+      liberarUnidadesVendidasDemo({ serials: seriales, orderNumber: v.orderNumber || v.numero || '' })
+      sincronizarCatalogoDemo()
+    }
+  }
+  const razon = String(motivo || '').trim()
+  updateVenta(id, { status: 'CANCELLED', totalPendiente: 0, anuladoEn: new Date().toISOString(), ...(razon ? { observacion: `Anulado: ${razon}` } : {}) })
+  return cache.ventas.find(x => x.id === id)
+}
 export function deleteVenta(id) {
   const v = cache.ventas.find(x => x.id === id)
   entDelete('ventas', id)
@@ -1084,6 +1113,13 @@ export function moverStock(productoId, delta) {
 // ── GASTOS ──────────────────────────────────────────────────────────
 export function listGastos() {
   return cache.gastos
+}
+export function updateGasto(id, cambios) {
+  const actual = cache.gastos.find(item => item.id === id)
+  if (!actual) return null
+  const siguiente = { ...actual, ...cambios }
+  entUpsert('gastos', siguiente)
+  return siguiente
 }
 export function addGasto(gasto) {
   const nuevo = {

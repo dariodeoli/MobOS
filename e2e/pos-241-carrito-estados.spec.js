@@ -6,6 +6,14 @@ import { SEED } from './helpers/seed-data.js'
 
 const API = `http://localhost:${process.env.MOBOS_E2E_API_PORT || '3001'}`
 
+async function abrirCobro(page) {
+  const cobro = page.getByTestId('pos-cobro')
+  if (!(await cobro.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: /^Cobrar(?:\s|$)/ }).first().click()
+    await expect(cobro).toBeVisible()
+  }
+}
+
 async function crearCupon(page) {
   const codigo = `QAEST${Date.now().toString(36).toUpperCase()}`
   await page.evaluate(async ({ api, codigo }) => {
@@ -43,7 +51,7 @@ test('la linea del carrito muestra su estado y sus chips (#241)', async ({ page 
   // Al elegir la unidad la línea queda reservada (chip azul con el serial).
   await filaIphone.getByRole('button', { name: /^Elegir IMEI de / }).click()
   const dialogo = page.getByRole('dialog', { name: /Elegir IMEI/ })
-  await dialogo.getByRole('button', { name: 'Reservar este' }).first().click()
+  await dialogo.getByRole('button', { name: 'Elegir' }).first().click()
   await dialogo.getByRole('button', { name: 'Listo' }).click()
   await expect(filaIphone).toHaveAttribute('data-estado', 'reservado')
   await expect(filaIphone.getByRole('button', { name: /^Cambiar IMEI de / })).toContainText('IMEI •')
@@ -70,6 +78,7 @@ test('los bloques de cobro muestran su estado (pagado / no pagado) (#241)', asyn
   await page.getByLabel('Nombre, teléfono, CI o RUC del cliente').fill(`Cliente bloques ${Date.now().toString(36)}`)
   await page.getByPlaceholder('Buscar producto…').fill('Cable')
   await page.getByRole('button', { name: new RegExp(SEED.products.cable.name) }).click()
+  await abrirCobro(page)
 
   const pagos = page.locator('div.space-y-3').filter({ has: page.getByText('Pagos de esta venta') })
   await page.getByRole('button', { name: '+ Agregar pago' }).click()
@@ -90,5 +99,5 @@ test('los bloques de cobro muestran su estado (pagado / no pagado) (#241)', asyn
   // Marcar el bloque como no pagado cambia su estado (y su chip).
   await filaDos.getByRole('button', { name: 'Pagado' }).click()
   await expect(filaDos).toHaveAttribute('data-estado', 'no-pagado')
-  await expect(filaDos.getByRole('button', { name: 'No pagado' })).toBeVisible()
+  await expect(filaDos.getByRole('button', { name: 'Pendiente' })).toBeVisible()
 })

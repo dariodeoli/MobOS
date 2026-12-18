@@ -45,6 +45,10 @@ env -u DATABASE_URL -u DIRECT_URL PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/ruc
 echo "Carrito público: token, vencimiento y ausencia de datos internos (#403)..."
 env -u DATABASE_URL -u DIRECT_URL PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/suspended-sales-public.mjs"
 
+# #638: diferenciar sesión de empresa ausente del PIN sin ampliar el acceso.
+env -u DATABASE_URL -u DIRECT_URL PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/pin-unlock-pg.mjs"
+env -u DATABASE_URL -u DIRECT_URL PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/seller-unlock-pg.mjs"
+
 free_port() {
   node -e "const net=require('net'); const s=net.createServer(); s.listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port)); s.close();});"
 }
@@ -155,7 +159,10 @@ INSERT INTO "Product" ("id", "tenantId", "branchId", "sku", "name", "category", 
 UPDATE "Product" SET "costPyg" = 70000 WHERE "id" = 'prod-a-order-it';
 -- Los chequeos de redacción parten con el permiso de costos de vendedores apagado
 -- (el default productivo es encendido; se prueba aparte más abajo).
-UPDATE "Tenant" SET "settings" = '{"permissions":{"sellerSeesCosts":false}}'::jsonb WHERE "id" IN ('tenant-a-it', 'tenant-b-it');
+-- Igual que e2e/global-setup.mjs: los módulos que se deciden por datos nacen apagados en empresas nuevas, así que el
+-- seed los activa de forma explícita (inventario-unidades, venta-sin-stock, mayoristas) y deja la política de cobro en
+-- «auto» (sin verificación) para que los chequeos de pedidos/pagos asuman cobro inmediato.
+UPDATE "Tenant" SET "settings" = '{"permissions":{"sellerSeesCosts":false},"moduleStore":{"version":1,"preset":"comercio","modules":{"inventario-unidades":{"enabled":true},"venta-sin-stock":{"enabled":true},"mayoristas":{"enabled":true}}},"paymentVerification":{"methods":{"CASH":"auto","CARD":"auto","PIX":"auto","CRYPTO":"auto","TRANSFER":"auto"},"accounts":{},"requireProof":true,"blockDelivery":true,"selfApproveRoles":[]}}'::jsonb WHERE "id" IN ('tenant-a-it', 'tenant-b-it');
 SQL
 
 (
@@ -596,6 +603,8 @@ node "$BACKEND_ROOT/tests/finance-consolidated.mjs" "$BASE_URL" "$ADMIN_TOKEN" "
 # porque vive en AuthAttempt de la base, no en memoria del proceso.
 node "$BACKEND_ROOT/tests/finance-consolidated.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL" "$PG_BIN" branch-a-it "$RUC_PILOT_TOKEN"
 node "$BACKEND_ROOT/tests/accounts-tradein.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$COMPANY_TOKEN_A"
+node "$BACKEND_ROOT/tests/modulos-http.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL" "$PG_BIN"
+node "$BACKEND_ROOT/tests/inventory-apple-variant.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL" "$TOKEN_A"
 node "$BACKEND_ROOT/tests/inventory-transfers.mjs" "$BASE_URL" "$ADMIN_TOKEN"
 echo "Lib de traslado y de seriales en pedidos dentro de una transacción (#408)..."
 (cd "$BACKEND_ROOT" && node tests/lib-traslado-seriales.cjs)
@@ -606,6 +615,7 @@ node "$BACKEND_ROOT/tests/unit-code.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "
 # Créditos IMEI: el control está activo en el arnés; la empresa A parte con un lote grande
 # para las pruebas que consultan IMEI sin ser sobre créditos (imei-credits-http.mjs los reajusta).
 "$PG_BIN/psql" "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "INSERT INTO \"ImeiCreditLot\" (\"id\",\"tenantId\",\"source\",\"granted\",\"remaining\",\"note\") VALUES ('it-lote-base','tenant-a-it','GRANT',1000,1000,'arnés') ON CONFLICT (\"id\") DO NOTHING"
+node "$BACKEND_ROOT/tests/imei-history-http.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL"
 echo "Consulta de IMEI: requestId por empresa y una sola llamada al proveedor (#193)..."
 node "$BACKEND_ROOT/tests/imei-request-id.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL" "$PG_BIN"
 echo "Créditos de verificación IMEI: consumo atómico, reembolso, cupo y panel de plataforma..."
@@ -651,16 +661,19 @@ node "$BACKEND_ROOT/tests/orders-public-security.mjs" "$BASE_URL" "$ADMIN_TOKEN"
 out="$(response_file)"; COMPANY_TOKEN_C="$(auth_cookie POST /api/auth/login 200 '{"email":"company-c-it@example.invalid","password":"company-password-it","deviceId":"device-c-it"}' "$out" '' mobos_company_session)"
 out="$(response_file)"; ADMIN_TOKEN_C="$(auth_cookie POST /api/auth/pin 200 '{"sellerId":"user-c-admin-it","pin":"2468"}' "$out" "$COMPANY_TOKEN_C" mobos_seller_session)"
 node "$BACKEND_ROOT/tests/store-branch.mjs" "$BASE_URL" "$ADMIN_TOKEN_C"
+echo "Comentarios internos del pedido: permisos, tenencia y página pública..."
+node "$BACKEND_ROOT/tests/order-comments.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$ADMIN_TOKEN_C"
 node "$BACKEND_ROOT/tests/payment-account-defaults.mjs" "$BASE_URL" "$ADMIN_TOKEN_C"
 node "$BACKEND_ROOT/tests/account-parties.mjs" "$BASE_URL" "$ADMIN_TOKEN_C"
 node "$BACKEND_ROOT/tests/seller-pin.mjs" "$BASE_URL" "$COMPANY_TOKEN_A"
+node "$BACKEND_ROOT/tests/seller-unlock-http.mjs" "$BASE_URL" "$TOKEN_A" "$COMPANY_TOKEN_A"
 node "$BACKEND_ROOT/tests/cookie-session.mjs" "$BASE_URL" "$ADMIN_TOKEN"
 node "$BACKEND_ROOT/tests/mi-cuenta.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$COMPANY_TOKEN_A"
 node "$BACKEND_ROOT/tests/account-delete.mjs" "$BASE_URL" "$DATABASE_URL" "$PG_BIN"
 MOBOS_MAINTENANCE_TOKEN="it-maintenance-token" node "$BACKEND_ROOT/tests/email-events.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL"
 MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/quote-email.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL" "$PG_BIN"
 MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/collections-marketing.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$DATABASE_URL"
-MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/payment-installments.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL"
+MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/payment-installments.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$DATABASE_URL" "$GERENTE_TOKEN"
 echo "Raster513: payload, aislamiento, idempotencia y cuota atómica..."
 MOBOS_IT_EXECUTE=1 node "$BACKEND_ROOT/tests/print513-pg.cjs"
 echo "Conciliación por cuenta/procesadora: lote recibido vs esperado, diferencia y trazabilidad..."
@@ -676,6 +689,8 @@ echo "Taller para el cliente: ficha, cronología y portal..."
 node "$BACKEND_ROOT/tests/customer-service.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A"
 out="$(response_file)"; CHECKOUT_COMPANY_B="$(auth_cookie POST /api/auth/login 200 '{"email":"company-b-it@example.invalid","password":"company-password-it","deviceId":"checkout-b-it","branchId":"branch-b-it"}' "$out" '' mobos_company_session)"
 out="$(response_file)"; CHECKOUT_SELLER_B="$(auth_cookie POST /api/auth/pin 200 '{"sellerId":"user-b-it","pin":"2468"}' "$out" "$CHECKOUT_COMPANY_B" mobos_seller_session)"
+echo "Carrito del POS: retención de IMEI con latido, carrera y reloj de Postgres..."
+node "$BACKEND_ROOT/tests/cart-holds.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$CAJERA_TOKEN" "$GERENTE_TOKEN" "$CHECKOUT_SELLER_B" "$DATABASE_URL" "it-maintenance-token"
 MOBOS_IT_EXECUTE=1 node "$BACKEND_ROOT/tests/checkout-customer.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$COMPANY_TOKEN_A" "$CHECKOUT_SELLER_B"
 node "$BACKEND_ROOT/tests/invitation-app.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$CHECKOUT_SELLER_B"
 MOBOS_SECURITY_PAYMENT_ID="$PAYMENT_PROOF_ID" node "$BACKEND_ROOT/tests/security-regression.mjs" "$BASE_URL" "$TOKEN_A" "$COMPANY_TOKEN_A"
@@ -828,6 +843,7 @@ node "$BACKEND_ROOT/tests/supply-f1-verify.mjs" "$BASE_URL" "$ADMIN_TOKEN"
 
 echo "Centro de Abastecimiento F2: compra rápida, IMEI y stock adicional (#250)..."
 node "$BACKEND_ROOT/tests/supply-purchases.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A"
+node "$BACKEND_ROOT/tests/venta-sin-stock-http.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$GERENTE_TOKEN" "$DATABASE_URL"
 
 echo "Centro de Abastecimiento F3: IMEI y preparación (escaneo, lote y etiquetas) (#250)..."
 node "$BACKEND_ROOT/tests/supply-preparation.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$DATABASE_URL"
@@ -868,6 +884,12 @@ node "$BACKEND_ROOT/tests/cobro-encomienda-bloqueo.mjs" "$BASE_URL" "$ADMIN_TOKE
 
 echo "Crédito sobre el límite: pendiente de autorización, aprobación del admin/gerente, auditoría y concurrencia..."
 MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/credito-autorizacion.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$GERENTE_TOKEN" "$CAJERA_TOKEN" "$DATABASE_URL"
+
+echo "Venta a crédito: límite y tolerancia del módulo, plazo, cuotas y días de crédito..."
+MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/credito-tolerancia.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$GERENTE_TOKEN" "$DATABASE_URL"
+
+echo "Verificación de pagos: el servidor decide el estado, nadie aprueba lo propio, entrega bloqueada y verificación diaria..."
+MOBOS_TEST_PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/payment-verification.mjs" "$BASE_URL" "$ADMIN_TOKEN" "$TOKEN_A" "$GERENTE_TOKEN" "$CAJERA_TOKEN" "$DATABASE_URL"
 
 echo "12/13 Bloqueo de login empresarial después de cinco intentos..."
 IT_CLIENT_IP="203.0.113.32"
@@ -951,5 +973,12 @@ node "$BACKEND_ROOT/tests/datos-consistentes.mjs" "$BASE_URL" "$ADMIN_TOKEN"
 
 echo "Remito público: las observaciones internas no salen del registro privado (#503)..."
 PG_BIN="$PG_BIN" node "$BACKEND_ROOT/tests/public-pages403-pg.mjs"
+
+# Keep this fixture at the end: it creates five orders and one product, while
+# backup-restore intentionally compares the full tenant count before it runs.
+echo "Pedidos: saldo a favor aplicado bloquea cambiar o quitar el cliente..."
+node "$BACKEND_ROOT/tests/orders-customer-credit.mjs" "$BASE_URL" "$ADMIN_TOKEN"
+echo "Pedidos: identidad fiscal exacta en cliente inline (#344)..."
+node "$BACKEND_ROOT/tests/orders-inline-fiscal-identity.mjs" "$BASE_URL" "$ADMIN_TOKEN"
 
 echo "PASS: aislamiento, niveles de token, PIN/lockout, seller forzado, sucursales, rollback, pagos, rate limit de errores, backup/restauración, consistencia, abastecimiento (necesidades, compras, preparación y lotes), repuestos a crédito, gift cards y logout."

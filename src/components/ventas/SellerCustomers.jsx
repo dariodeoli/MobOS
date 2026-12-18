@@ -1,10 +1,12 @@
 import { acceptedCustomerIdentity, customerIdentityPayload, customerDisplayName } from '@/lib/customerIdentity'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useSesion } from '@/lib/sesion'
+import { useModulos } from '@/lib/useModulos'
 import { api } from '@/lib/api/client'
 import Icon from '@/components/shared/Icon'
-import { Aviso, Button, ConfirmDialog, EmptyState, IconAction, Input, Modal, MoneyInput, SaveActions, Select, Textarea, useResultado } from '@/components/ui'
+import { Aviso, Button, EmptyState, IconAction, Input, MoneyInput, Select, Textarea, useResultado } from '@/components/ui'
+import { ConfirmDialog, Modal, SaveActions } from '@/components/shared/popupKit'
 import CountrySelect from '@/components/shared/CountrySelect'
 import { Campo, GrillaCampos } from '@/components/shared/GrillaCampos'
 import CityAutocomplete from '@/components/shared/CityAutocomplete'
@@ -24,7 +26,7 @@ import { fechaHora } from '@/utils/fecha'
 import { cn } from '@/lib/utils'
 import RucField from '@/components/shared/RucField'
 import { extraerRuc } from '@/utils/ruc'
-import { SEED_DEMO_CLIENTES, clientesDemoGuardados, guardarClienteDemo } from '@/lib/demoClientes'
+import { listarClientesDemo, guardarClienteDemo } from '@/lib/demoClientes'
 import { useUltimoUsado } from '@/hooks/useUltimoUsado'
 import { statsDePedidos } from '@/lib/customerAggregates'
 import { filasInformeDemo } from '@/lib/demoClientes'
@@ -98,16 +100,24 @@ export const customerFields = (row) => {
   return { id: row.id, name: row.name || '', nameOfficial: row.nameOfficial ?? null, identityKind: row.identityKind ?? null, givenNames: row.givenNames ?? null, surnames: row.surnames ?? null, displayName: customerDisplayName(row), firstName: row.firstName || '', secondName: row.secondName || '', createdAt: row.createdAt || '', document: row.document || '', email: row.email || '', phone, phones, countryCode: row.countryCode || '+595', billingName: row.billingName || '', billingDocument: row.billingDocument || '', notes: typeof row.notes === 'string' ? row.notes : '', address: addresses[0]?.address || '', addresses, externalId: row.externalId || '', acceptsEmailMarketing: row.acceptsEmailMarketing === true, acceptsSmsMarketing: row.acceptsSmsMarketing === true, acceptsWhatsappMarketing: row.acceptsWhatsappMarketing === true, taxExempt: row.taxExempt === true, tags: Array.isArray(row.tags) ? row.tags : [], pricingTier: row.pricingTier || 'RETAIL', creditLimitPyg: row.creditLimitPyg ?? null, creditDays: row.creditDays ?? null, insuranceEnabled: row.insuranceEnabled === true, insuranceRatePct: row.insuranceRatePct ?? null, wholesale: row.wholesale === true || row.pricingTier === 'WHOLESALE', stats, demoProfile: row.demoProfile || null }
 }
 export function readDemoCustomers() {
-  // Seeds ficticios siempre visibles (#194) + lo creado en este navegador.
-  return [...SEED_DEMO_CLIENTES, ...clientesDemoGuardados()].map(customerFields)
+  // Cartera contextual: cambios demo por id sobre los seeds, sin duplicados.
+  return listarClientesDemo().map(customerFields)
 }
 
 export default function SellerCustomers() {
   const { esDemo } = useSesion()
+  // Mayoristas apagado: sin filtro, KPI ni tipo de cliente mayorista (los datos se conservan).
+  const { activo: moduloOn } = useModulos()
+  const mayoristas = moduloOn('mayoristas')
   // La búsqueda global abre la sección con ?q= y, si eligió un cliente puntual,
   // con ?cliente=<id> para abrir su ficha directo.
   const [searchParams, setSearchParams] = useSearchParams()
   const qParam = searchParams.get('q') || ''
+  const tabParam = searchParams.get('tab') || ''
+  const navegar = useNavigate()
+  const ubicacion = useLocation()
+  // Si llegamos desde un pedido, cerrar la ficha vuelve a ese pedido.
+  const volverA = typeof ubicacion.state?.volverA === 'string' && ubicacion.state.volverA.startsWith('/') ? ubicacion.state.volverA : ''
   const clienteParam = searchParams.get('cliente') || ''
   const [query, setQuery] = useState(qParam)
   const [search, setSearch] = useState('')
@@ -158,6 +168,7 @@ export default function SellerCustomers() {
   const [resumenRevision, setResumenRevision] = useState(0)
   const [resumenCargando, setResumenCargando] = useState(true)
   const [filtro, setFiltro] = useUltimoUsado('clientes:filtro', 'todos')
+  useEffect(() => { if (!mayoristas && filtro === 'mayoristas') setFiltro('todos') }, [mayoristas, filtro, setFiltro])
   const [exportando, setExportando] = useState(false)
   const [exportError, setExportError] = useState('')
   const nombreRef = useRef(null)
@@ -167,10 +178,11 @@ export default function SellerCustomers() {
   // sesión real se abre por id y el perfil lo trae del API.
   useEffect(() => {
     if (!clienteParam) return
+    if (tabParam === 'datos') setProfileTab('datos')
     if (!esDemo) { setProfileCustomer({ id: clienteParam }); return }
     const encontrado = readDemoCustomers().find((row) => row.id === clienteParam)
     if (encontrado) setProfileCustomer(encontrado)
-  }, [clienteParam, esDemo])
+  }, [clienteParam, esDemo, tabParam])
   // Búsqueda y filtros van al servidor (cubren todas las fichas del tenant, no
   // solo la página cargada); el hook pagina con cursor para "Cargar más".
   const path = useMemo(() => {
@@ -213,6 +225,7 @@ export default function SellerCustomers() {
   function cerrarPerfil() {
     setProfileCustomer(null)
     if (!clienteParam) return
+    if (volverA) { navegar(volverA, { replace: true }); return }
     const siguientes = new URLSearchParams(searchParams)
     siguientes.delete('cliente')
     setSearchParams(siguientes, { replace: true })
@@ -230,7 +243,7 @@ export default function SellerCustomers() {
     // primer y segundo nombre.
     const firstName = form.firstName.trim()
     const secondName = form.secondName.trim()
-    const nombre = [firstName, secondName].filter(Boolean).join(' ') || form.nameOfficial || ''
+    const nombre = [firstName, secondName].filter(Boolean).join(' ') || form.nombreRuc || form.nameOfficial || ''
     if (savingRef.current || !nombre) return
     // #323: el teléfono inválido frena el alta; el campo lo avisa al salir
     // (PhoneField) y la ficha no cae al error general del modal.
@@ -317,6 +330,12 @@ export default function SellerCustomers() {
     return ultimo(b) - ultimo(a)
   })
 
+  // Flechas anterior/siguiente de la ficha: vecinos en el orden de la lista en pantalla.
+  const vecinoPerfil = (paso) => {
+    const indice = ordenados.findIndex((row) => row.id === profileCustomer?.id)
+    return indice < 0 ? null : ordenados[indice + paso] || null
+  }
+
   useEffect(() => {
     if (esDemo) return
     api.get('/api/follow-ups?due=today').then(setSeguimientos).catch(() => setSeguimientos([]))
@@ -359,7 +378,7 @@ export default function SellerCustomers() {
           onChange={setFiltro}
           className="clientes-f3-chips"
           ariaLabel="Filtrar clientes"
-          options={FILTROS_CLIENTES.map(([key, label]) => [key, label])}
+          options={FILTROS_CLIENTES.filter(([key]) => mayoristas || key !== 'mayoristas').map(([key, label]) => [key, label])}
         />
       }
       sort={
@@ -411,7 +430,7 @@ export default function SellerCustomers() {
         pista={!esDemo && (data.hayMas || hayFiltro || Number(resumenMostrar?.total) > rows.length) ? 'Deuda: clientes en pantalla' : undefined}
         items={[
           { titulo: 'Clientes', valor: resumenMostrar?.total ?? '—' },
-          { titulo: 'Mayoristas', valor: resumenMostrar?.wholesalers ?? '—' },
+          ...(mayoristas ? [{ titulo: 'Mayoristas', valor: resumenMostrar?.wholesalers ?? '—' }] : []),
           { titulo: 'Con deuda', valor: resumenV2.conDeuda },
           { titulo: 'Por cobrar', valor: gs(resumenV2.porCobrar) },
         ].map((item) => ({ ...item, tono: 'clientes-f3-value' }))}
@@ -451,7 +470,7 @@ export default function SellerCustomers() {
     {!data.loading && !data.error && vista === 'grid' && <ul className={cn(GRILLA_DOS_COLUMNAS, 'clientes-f3-grid')}>{ordenados.map((row) => <CustomerCommunicationCard key={row.id} customer={row} templates={plantillasClientes} onViewProfile={setProfileCustomer} />)}</ul>}
     {!data.loading && !data.error && !sinClientes && vista === 'list' && <ClientesTabla vacio={vacioFiltrado} rows={ordenados} templates={plantillasClientes} onPerfil={(row) => { setProfileTab('resumen'); setProfileCustomer(row) }} onResumen={setResumenCliente} onUnificar={(a, b) => setParUnificar([a, b])} />}
     {!data.loading && !data.error && data.hayMas && <div className="clientes-f3-pagination flex justify-center pt-1"><button type="button" disabled={data.cargandoMas} onClick={data.cargarMas} className="min-h-11 rounded-lg border border-ink-500 px-4 py-2 text-xs font-semibold text-mute transition hover:border-fono hover:text-fore disabled:opacity-60 md:min-h-0">{data.cargandoMas ? 'Cargando…' : 'Cargar más clientes'}</button></div>}
-    <CustomerProfile customer={profileCustomer} open={Boolean(profileCustomer)} onClose={cerrarPerfil} tabInicial={profileTab} />
+    <CustomerProfile customer={profileCustomer} open={Boolean(profileCustomer)} onClose={cerrarPerfil} tabInicial={profileTab} anterior={vecinoPerfil(-1)} siguiente={vecinoPerfil(1)} onNavegar={(row) => { setProfileTab('resumen'); setProfileCustomer(row) }} />
     {/* Unificar duplicados (#268) desde la selección de la lista: dos fichas. */}
     <UnificarClienteModal
       open={Boolean(parUnificar)}
@@ -485,9 +504,8 @@ export default function SellerCustomers() {
           <label className="block space-y-2"><span>Primer nombre</span><Input ref={nombreRef} required={!form.nameOfficial} autoFocus maxLength={120} disabled={saving} value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} /></label>
           <label className="block space-y-2"><span>Segundo nombre <small className="text-mute">(opcional)</small></span><Input maxLength={120} disabled={saving} value={form.secondName} onChange={(event) => setForm({ ...form, secondName: event.target.value })} /></label>
         </div>
-        <fieldset className="space-y-2"><legend className={ROTULO_SECCION}>Identidad</legend><GrillaCampos><Campo como="div" rotulo={<>RUC o CI <small className="text-mute">(opcional)</small></>}><RucField id="cliente-documento" disabled={saving} value={form.document} onChange={(document) => setForm((actual) => ({ ...actual, document, nameOfficial: undefined, identityKind: '', givenNames: '', surnames: '', personConfirmed: false }))} onAplicar={(datos) => setForm((actual) => acceptedCustomerIdentity(actual, datos))} esDemo={esDemo} /></Campo></GrillaCampos></fieldset>
-        {form.nameOfficial !== undefined && <p className="whitespace-pre-wrap rounded-xl border border-fore/10 p-3 text-sm"><b>Nombre fiscal aceptado:</b> {form.nameOfficial}</p>}
-        <label className="block space-y-2"><span>Tipo de identidad (revisión manual)</span><Select disabled={saving} value={form.identityKind} onChange={(event) => setForm({ ...form, identityKind: event.target.value, givenNames: '', surnames: '', personConfirmed: false })}><option value="">Sin confirmar</option><option value="COMPANY">Empresa</option><option value="PERSON">Persona: revisar nombres y apellidos</option></Select></label>
+        <fieldset className="space-y-2"><legend className={ROTULO_SECCION}>Identidad</legend><GrillaCampos><Campo como="div" ancho="documento" rotulo={<>RUC o CI <small className="text-mute">(opcional)</small></>}><RucField id="cliente-documento" disabled={saving} value={form.document} onChange={(document) => setForm((actual) => ({ ...actual, document, nameOfficial: undefined, nombreRuc: undefined, tipoRuc: undefined, identityKind: '', givenNames: '', surnames: '', personConfirmed: false }))} onAplicar={(datos) => { const antes = form; setForm((actual) => acceptedCustomerIdentity(actual, datos)); return () => setForm(antes) }} esDemo={esDemo} /></Campo><Campo ancho="selector" como="label" rotulo={null}><span className="mb-1 block">Tipo de identidad (revisión manual)</span><Select disabled={saving} value={form.identityKind} onChange={(event) => setForm({ ...form, identityKind: event.target.value, givenNames: '', surnames: '', personConfirmed: false })}><option value="">Sin confirmar</option><option value="COMPANY">Empresa</option><option value="PERSON">Persona: revisar nombres y apellidos</option></Select></Campo></GrillaCampos></fieldset>
+        {form.nameOfficial !== undefined && <p className="whitespace-pre-wrap rounded-xl border border-fore/10 p-3 text-sm"><b>Nombre fiscal aceptado:</b> {form.nameOfficial}{form.nombreRuc && form.nombreRuc !== form.nameOfficial && <><br /><b>Se guarda como:</b> <span data-testid="cliente-nombre-ruc">{form.nombreRuc}</span></>}</p>}
         {form.identityKind === 'PERSON' && <fieldset className="space-y-3 rounded-xl border border-fore/10 p-3">
           <legend>Nombres y apellidos revisados</legend>
           <p className="text-sm text-mute">El proveedor no identifica personas ni separa apellidos. Complete y confirme estas partes manualmente; el nombre fiscal no cambia.</p>
@@ -510,16 +528,19 @@ export default function SellerCustomers() {
           </Aviso>
         )}
         <div className="grid gap-3 sm:grid-cols-4">
-          <label className="block space-y-2"><span>Precio</span><Select value={form.pricingTier} onChange={(event) => setForm({ ...form, pricingTier: event.target.value })}><option value="RETAIL">Minorista</option><option value="WHOLESALE">Mayorista</option></Select></label>
+          {mayoristas && <label className="block space-y-2"><span>Precio</span><Select value={form.pricingTier} onChange={(event) => setForm({ ...form, pricingTier: event.target.value })}><option value="RETAIL">Minorista</option><option value="WHOLESALE">Mayorista</option></Select></label>}
           <label className="block space-y-2"><span>Lista de precios <small className="text-mute">(opcional)</small></span><Select disabled={saving} value={form.priceListId} onChange={(event) => setForm({ ...form, priceListId: event.target.value })}><option value="">Sin lista</option>{listas.map(lista => <option key={lista.id} value={lista.id}>{lista.name}</option>)}</Select></label>
           <label className="block space-y-2"><span>Límite de crédito (Gs)</span><MoneyInput disabled={saving} value={form.creditLimitPyg} onValueChange={(value) => setForm({ ...form, creditLimitPyg: value })} placeholder="0 = sin crédito" /></label>
           <label className="block space-y-2"><span>Plazo de crédito (días)</span><Input inputMode="numeric" disabled={saving} value={form.creditDays} onChange={(event) => setForm({ ...form, creditDays: event.target.value.replace(/\D/g, '') })} placeholder="Ej. 30" /></label>
         </div>
         <fieldset className="space-y-2"><legend className={ROTULO_SECCION}>Contacto</legend><GrillaCampos>{form.phones.map((phone, index) => <Campo como="div" ancho="telefono" key={`phone-${index}`} rotulo={<span className="flex items-center justify-between gap-2"><span>{index === 0 ? 'Teléfono' : 'Otro teléfono'}</span>{form.phones.length > 1 && <button type="button" className="min-h-11 px-1 text-xs font-semibold text-bad md:min-h-0" onClick={() => setForm({ ...form, phones: form.phones.filter((_, itemIndex) => itemIndex !== index) })}>Quitar</button>}</span>}><PhoneField countryCode={form.countryCode || '+595'} phone={phone} disabled={saving} placeholder={index === 0 ? '0981 123 456' : 'Otro teléfono'} phoneAriaLabel={index === 0 ? 'Teléfono' : 'Otro teléfono'} onCountryCodeChange={(countryCode) => setForm({ ...form, countryCode })} onChange={(value) => setForm({ ...form, phones: form.phones.map((item, itemIndex) => itemIndex === index ? value : item) })} /></Campo>)}<Campo ancho="correo" rotulo={<>Correo <small className="text-mute">(opcional)</small></>}><EmailField maxLength={200} disabled={saving} value={form.email} onChange={value => setForm({ ...form, email: value })} placeholder="cliente@correo.com" /></Campo></GrillaCampos>{form.phones.length < 5 && <button type="button" className="text-sm font-semibold text-fono-light" onClick={() => setForm({ ...form, phones: [...form.phones, ''] })}>+ Añadir teléfono</button>}</fieldset>
         <fieldset className="space-y-3"><legend className={ROTULO_SECCION}>Direcciones</legend>{form.addresses.map((address, index) => <div className="space-y-3 rounded-xl border border-fore/10 p-3" key={`address-${index}`}><GrillaCampos><Campo ancho="etiqueta" rotulo="Etiqueta"><Input maxLength={80} disabled={saving} value={address.label} placeholder="Casa, oficina…" onChange={(event) => setForm({ ...form, addresses: form.addresses.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item) })} /></Campo><Campo como="div" ancho="pais" rotulo="País"><CountrySelect disabled={saving} value={address.country ?? 'Paraguay'} onChange={(country) => setForm({ ...form, addresses: form.addresses.map((item, itemIndex) => itemIndex === index ? { ...item, country: country } : item) })} /></Campo><Campo como="div" ancho="ciudad" rotulo="Ciudad"><CityAutocomplete esDemo={esDemo} disabled={saving} value={address.city || ''} onSelect={(city, department) => setForm({ ...form, addresses: form.addresses.map((item, itemIndex) => itemIndex === index ? { ...item, city, department } : item) })} />{address.department && address.department.trim().toLowerCase() !== String(address.city || '').trim().toLowerCase() && <p className="px-1 pt-1 text-xs text-fono-light">Departamento: {address.department}</p>}</Campo></GrillaCampos><div className="flex flex-col gap-2 md:flex-row md:items-end"><GrillaCampos className="min-w-0 flex-1"><Campo ancho="flexible" rotulo="Dirección"><Input maxLength={400} disabled={saving} autoCapitalize="sentences" value={address.address} placeholder={esDemo ? 'Dirección de prueba' : 'Dirección completa'} onChange={(event) => setForm({ ...form, addresses: form.addresses.map((item, itemIndex) => itemIndex === index ? { ...item, address: capitalizarPrimera(event.target.value) } : item) })} /></Campo></GrillaCampos>{form.addresses.length > 1 && <div className="self-end"><IconAction icon="trash" tone="bad" label="Quitar dirección" onClick={() => (address.address || address.city || address.notes ? setQuitarDireccion(index) : setForm({ ...form, addresses: form.addresses.filter((_, itemIndex) => itemIndex !== index) }))} /></div>}</div></div>)}{form.addresses.length < 10 && <button type="button" className="text-sm font-semibold text-fono-light" onClick={() => setForm({ ...form, addresses: [...form.addresses, { label: '', address: '', city: '', department: '', country: 'Paraguay' }] })}>+ Añadir dirección</button>}<ConfirmDialog open={quitarDireccion !== null} title="¿Quitar esta dirección?" description="Se elimina de la ficha cuando guardes el cliente." confirmLabel="Quitar dirección" variant="danger" onCancel={() => setQuitarDireccion(null)} onConfirm={() => { setForm({ ...form, addresses: form.addresses.filter((_, itemIndex) => itemIndex !== quitarDireccion) }); setQuitarDireccion(null) }} /></fieldset>
-        <div className="grid gap-3 rounded-xl border border-fore/10 p-3 sm:grid-cols-2">
-          <fieldset className="space-y-1.5"><legend className={ROTULO_SECCION}>Marketing (solo si acepta)</legend>{[['acceptsWhatsappMarketing', 'WhatsApp'], ['acceptsSmsMarketing', 'SMS'], ['acceptsEmailMarketing', 'Email']].map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={saving} checked={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.checked })} />{label}</label>)}</fieldset>
-          <div className="space-y-3"><label className="block space-y-2"><span>Tipo de cliente</span><Select disabled={saving} value={form.pricingTier} onChange={(event) => setForm({ ...form, pricingTier: event.target.value })}><option value="RETAIL">Cliente final</option><option value="WHOLESALE">Mayorista (precio mayorista en el POS)</option></Select></label><label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={saving} checked={form.taxExempt} onChange={(event) => setForm({ ...form, taxExempt: event.target.checked })} />Exento de impuestos</label><label className="block space-y-2"><span>Etiquetas <small className="text-mute">(separadas por coma)</small></span><Input maxLength={200} disabled={saving} value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} placeholder="Ej: mayorista, prioridad" /></label></div>
+        <div className="space-y-3 rounded-xl border border-fore/10 p-3">
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+            <fieldset className="space-y-1"><legend className={ROTULO_SECCION}>Marketing (solo si acepta)</legend><div className="flex flex-wrap gap-x-4 gap-y-1">{[['acceptsWhatsappMarketing', 'WhatsApp'], ['acceptsSmsMarketing', 'SMS'], ['acceptsEmailMarketing', 'Email']].map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={saving} checked={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.checked })} />{label}</label>)}</div></fieldset>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={saving} checked={form.taxExempt} onChange={(event) => setForm({ ...form, taxExempt: event.target.checked })} />Exento de impuestos</label>
+          </div>
+          <GrillaCampos>{mayoristas && <Campo ancho="selector" rotulo="Tipo de cliente"><Select disabled={saving} value={form.pricingTier} onChange={(event) => setForm({ ...form, pricingTier: event.target.value })}><option value="RETAIL">Cliente final</option><option value="WHOLESALE">Mayorista (precio mayorista en el POS)</option></Select></Campo>}<Campo ancho="flexible" rotulo={<>Etiquetas <small className="text-mute">(separadas por coma)</small></>}><Input maxLength={200} disabled={saving} value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} placeholder="Ej: mayorista, prioridad" /></Campo></GrillaCampos>
         </div>
         <SaveActions pendiente={saving}><Button disabled={saving || (!form.firstName.trim() && !form.nameOfficial) || (form.identityKind === 'PERSON' && !form.personConfirmed)}>{saving ? 'Guardando…' : 'Guardar cliente'}</Button></SaveActions>
         {saveError && <p role="alert" className="text-bad">{saveError}</p>}
@@ -532,14 +553,34 @@ export default function SellerCustomers() {
 
 // Campañas de recompra: pestaña propia de la fila única de Clientes (solo
 // administración/gerencia y solo con datos reales; la ruta es /campanas).
+// Demo: los segmentos se calculan acá, sobre la cartera ficticia de la pestaña
+// (mismas reglas que el servidor); la marca de contacto vive en memoria.
+const contactadosDemo = new Map()
+function segmentoDemo(segmento) {
+  const ahora = Date.now()
+  const dias = (fecha) => (fecha ? (ahora - new Date(fecha).getTime()) / 86400000 : Infinity)
+  const filas = readDemoCustomers().map((row) => {
+    const stats = row.stats || {}
+    return { id: row.id, name: row.name, phone: row.phone || row.phones?.[0] || '', countryCode: row.countryCode || '+595', acceptsWhatsappMarketing: row.acceptsWhatsappMarketing !== false, marketingContactedAt: contactadosDemo.get(row.id) || null, lastOrderAt: stats.lastOrderAt || null, pendingPyg: Number(stats.pendingPyg || 0), totalSpentPyg: Number(stats.totalSpentPyg || 0), wholesale: row.wholesale === true || row.pricingTier === 'WHOLESALE' }
+  })
+  const elegidos = filas.filter((row) => {
+    if (segmento === 'inactivos6m') return dias(row.lastOrderAt) > 180
+    if (segmento === 'mayoristasDormidos') return row.wholesale && dias(row.lastOrderAt) > 90
+    return row.pendingPyg > 0
+  })
+  return { total: elegidos.length, customers: elegidos }
+}
+const cargarSegmentoDemo = async (segmento) => segmentoDemo(segmento)
+const marcarContactadoDemo = async (ids) => { for (const id of ids) contactadosDemo.set(id, new Date().toISOString()) }
+
 export function CampanasVista() {
   const { esDemo, usuario, empresa, sucursal, sesion } = useSesion()
   const templateData = useSellerData('/api/message-templates', templateFields, readDemoTemplates, esDemo)
-  if (esDemo || !['ADMIN', 'GERENTE'].includes(usuario?.role)) return null
+  if (!['ADMIN', 'GERENTE'].includes(usuario?.role)) return null
   const plantillas = templateData.rows.filter((item) => !item.category || item.category === 'CUSTOMERS')
   return <SellerSection title="Campañas">
     <div className="clientes-f3">
-      <CampanasClientes templates={plantillas} empresa={empresa} sucursal={sucursal} vendedor={sesion?.nombre} />
+      <CampanasClientes templates={plantillas} empresa={empresa} sucursal={sucursal} vendedor={sesion?.nombre} {...(esDemo ? { cargarSegmento: cargarSegmentoDemo, marcarContactado: marcarContactadoDemo } : {})} />
     </div>
   </SellerSection>
 }

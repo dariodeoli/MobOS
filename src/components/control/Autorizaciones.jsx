@@ -6,6 +6,8 @@ import { formatGs } from '@/utils/moneda'
 import { fechaHora } from '@/utils/fecha'
 import { obligatorio } from 'owncoding-ui/utils'
 import Icon from '@/components/shared/Icon'
+import '@/components/shared/operacionRediseno.css'
+import Popup from '@/components/shared/Popup'
 import BarraModulo from '@/components/shared/BarraModulo'
 import {
   Aviso,
@@ -15,9 +17,7 @@ import {
   EmptyState,
   FormField,
   Input,
-  Modal,
   MoneyInput,
-  SaveActions,
   Select,
   Skeleton,
   Textarea,
@@ -25,13 +25,18 @@ import {
   useValidacionCampos,
 } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { demoAutorizacionesFiltradas } from '@/lib/demoAutorizaciones'
+import { demoAutorizacionesFiltradas, resolverAutorizacionDemo } from '@/lib/demoAutorizaciones'
 import { autorizacionesCreditoDemo } from '@/lib/demoCreditoStore'
+import { demoCantidadPagosPendientes } from '@/lib/demoVerificacionPagos'
+import { TABS_AUTORIZACIONES, TIPOS_POR_TAB, puedeVerificarPagos, tabDeTipo, tabValida } from '@/lib/verificacionPagos'
+import PagosPorVerificar from '@/components/control/PagosPorVerificar'
+import { publicarBadgePestana } from '@/lib/badgesPestanas'
+import { CLAVE_BADGE_AUTORIZACIONES } from '@/hooks/usePendientesAprobacion'
 import { CELDA_DATO, CELDA_ENCABEZADO, CELDA_IDENTIDAD_GRANDE, ROTULO_SECCION } from '@/components/shared/tabla'
 // Tabla compacta: una fila por solicitud y las acciones de aprobación en la
 // misma línea. El detalle (autorizado, quién resolvió, notas) va en el title.
 const GRID_AUTORIZACIONES =
-  'grid min-w-[54rem] grid-cols-[minmax(8rem,1.2fr)_7rem_7rem_minmax(6rem,0.9fr)_5.5rem_6.5rem_9rem] items-center gap-x-2'
+  'grid grid-cols-2 items-center gap-x-2 gap-y-1 md:min-w-[56rem] md:grid-cols-[minmax(8rem,1.2fr)_9rem_7rem_minmax(6rem,0.9fr)_5.5rem_6.5rem_9rem]'
 
 const KINDS = {
   WHOLESALE: 'Mayorista',
@@ -111,12 +116,19 @@ function resumenValor(kind, value) {
 // Autorizaciones comerciales: el vendedor pide cambios de condición para un
 // cliente y gerencia/dueño aprueba (ajustando lo autorizado) o rechaza con
 // motivo. Todo queda auditado en la cronología del cliente.
-export default function Autorizaciones() {
+// `soloPagos`: gerente y caja entran únicamente a la pestaña «Pagos» (verificación).
+export default function Autorizaciones({ soloPagos = false } = {}) {
   const { usuario, esDemo } = useSesion()
   const toast = useToast()
   const [filtro, setFiltro] = useUrlState('estado', '')
   const [tipo, setTipo] = useUrlState('tipo', '')
+  const [tabUrl, setTabUrl] = useUrlState('tab', '')
   const [rows, setRows] = useState([])
+  // Pendientes aparte: con el filtro de estado en «Aprobadas» o «Rechazadas» las
+  // filas cargadas no los incluyen, pero los contadores de las pestañas sí.
+  const [pendientesAparte, setPendientesAparte] = useState(null)
+  const [pagosPendientes, setPagosPendientes] = useState(null)
+  const [refrescoPagos, setRefrescoPagos] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [approveTarget, setApproveTarget] = useState(null)
@@ -137,6 +149,14 @@ export default function Autorizaciones() {
       // Las ventas demo que superaron el crédito del cliente aparecen arriba, como en la cuenta real.
       const credito = autorizacionesCreditoDemo().filter((fila) => (!filtro || fila.status === filtro) && (!tipo || fila.kind === tipo))
       setRows([...credito, ...demoAutorizacionesFiltradas(filtro, tipo)])
+      setPendientesAparte([...autorizacionesCreditoDemo(), ...demoAutorizacionesFiltradas('PENDING', '')].filter(fila => fila.status === 'PENDING'))
+      setPagosPendientes(demoCantidadPagosPendientes())
+      return
+    }
+    if (soloPagos) {
+      if (puedeVerificarPagos(usuario?.role)) {
+        api.get('/api/payments/verification?state=pending&limit=1', { cacheMs: 0 }).then(datos => setPagosPendientes(datos?.counts?.pending?.count ?? 0)).catch(() => {})
+      }
       return
     }
     setLoading(true)
@@ -147,6 +167,11 @@ export default function Autorizaciones() {
       if (tipo) params.set('kind', tipo)
       const query = params.toString() ? `?${params.toString()}` : ''
       setRows(await api.get(`/api/authorizations${query}`))
+      if (filtro && filtro !== 'PENDING') api.get('/api/authorizations?status=PENDING').then(setPendientesAparte).catch(() => setPendientesAparte(null))
+      else setPendientesAparte(null)
+      if (puedeVerificarPagos(usuario?.role)) {
+        api.get('/api/payments/verification?state=pending&limit=1', { cacheMs: 0 }).then(datos => setPagosPendientes(datos?.counts?.pending?.count ?? 0)).catch(() => {})
+      }
     } catch (cause) {
       setError(cause?.message || 'No se pudieron cargar las solicitudes.')
     } finally {
@@ -158,7 +183,36 @@ export default function Autorizaciones() {
     load()
   }, [esDemo, filtro, tipo]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pendientes = useMemo(() => rows.filter(row => row.status === 'PENDING').length, [rows])
+  // Pendientes por pestaña (comerciales + pagos): alimentan los contadores y el aviso de la barra.
+  const pendientesPorTab = useMemo(() => {
+    const base = !filtro || filtro === 'PENDING' ? rows : pendientesAparte || []
+    const cuenta = { precios: 0, credito: 0, otros: 0, pagos: pagosPendientes || 0 }
+    for (const fila of base) if (fila.status === 'PENDING') cuenta[tabDeTipo(fila.kind)]++
+    return cuenta
+  }, [rows, pendientesAparte, filtro, pagosPendientes])
+  const pendientes = pendientesPorTab.precios + pendientesPorTab.credito + pendientesPorTab.otros + pendientesPorTab.pagos
+  const verificaPagos = puedeVerificarPagos(usuario?.role)
+  // El contador del menú se pone al día apenas cambia lo que esta pantalla ya sabe.
+  const contadoresListos = !loading && (!puedeVerificarPagos(usuario?.role) || pagosPendientes !== null) && (!filtro || filtro === 'PENDING' || pendientesAparte !== null)
+  useEffect(() => {
+    if (contadoresListos) publicarBadgePestana(CLAVE_BADGE_AUTORIZACIONES, pendientes)
+  }, [contadoresListos, pendientes])
+  const tabsVisibles = TABS_AUTORIZACIONES.filter(([id]) => (soloPagos ? id === 'pagos' : id !== 'pagos' || verificaPagos))
+  // Sin pestaña en la URL abre la primera que tenga algo pendiente (si no, Precios).
+  const tab = (() => {
+    const pedida = tabValida(tabUrl)
+    if (pedida && tabsVisibles.some(([id]) => id === pedida)) return pedida
+    if (soloPagos) return 'pagos'
+    if (tipo) return tabDeTipo(tipo)
+    return tabsVisibles.find(([id]) => pendientesPorTab[id] > 0)?.[0] || 'precios'
+  })()
+  const tiposDeLaTab = TIPOS_POR_TAB[tab] || []
+  // El filtro «Tipo» de otra pestaña se quita en un render aparte (dos cambios de URL
+  // en el mismo instante se pisan entre sí).
+  useEffect(() => {
+    if (tipo && tabDeTipo(tipo) !== tab) setTipo('')
+  }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rowsTab = useMemo(() => rows.filter(row => tabDeTipo(row.kind) === tab), [rows, tab])
 
   function abrirAprobar(row) {
     const value =
@@ -223,18 +277,18 @@ export default function Autorizaciones() {
       }
     }
     if (esDemo) {
-      setRows((actuales) => actuales.map((row) => (row.id === approveTarget.id
-        ? {
-            ...row,
-            status: 'APPROVED',
-            resolvedValue,
-            resolvedBy: { name: usuario?.name || 'Administrador' },
-            resolvedAt: new Date().toISOString(),
-            resolvedNote: approveForm.resolvedNote.trim(),
-          }
-        : row)))
-      toast.success('Solicitud aprobada', 'En la demo queda simulada: no cambia condiciones reales.')
+      const cambios = {
+        status: 'APPROVED',
+        resolvedValue,
+        resolvedBy: { name: usuario?.name || 'Administrador' },
+        resolvedAt: new Date().toISOString(),
+        resolvedNote: approveForm.resolvedNote.trim(),
+      }
+      if (approveTarget.id.startsWith('demo-autz-')) resolverAutorizacionDemo(approveTarget.id, cambios)
+      setRows((actuales) => actuales.map((row) => (row.id === approveTarget.id ? { ...row, ...cambios } : row)))
+      toast.success('Solicitud aprobada', kind === 'WHOLESALE' || kind === 'CREDIT' || kind === 'CREDIT_DAYS' || kind === 'DISCOUNT' ? 'La condición del cliente quedó actualizada.' : 'La operación quedó autorizada.')
       setApproveTarget(null)
+      load()
       return
     }
     setBusy(true)
@@ -266,17 +320,17 @@ export default function Autorizaciones() {
     if (!rejectTarget || busy) return
     if (!validar({ motivo: rejectNote }).valido) return
     if (esDemo) {
-      setRows((actuales) => actuales.map((row) => (row.id === rejectTarget.id
-        ? {
-            ...row,
-            status: 'REJECTED',
-            resolvedBy: { name: usuario?.name || 'Administrador' },
-            resolvedAt: new Date().toISOString(),
-            resolvedNote: rejectNote.trim(),
-          }
-        : row)))
-      toast.success('Solicitud rechazada', 'En la demo queda simulada.')
+      const cambios = {
+        status: 'REJECTED',
+        resolvedBy: { name: usuario?.name || 'Administrador' },
+        resolvedAt: new Date().toISOString(),
+        resolvedNote: rejectNote.trim(),
+      }
+      if (rejectTarget.id.startsWith('demo-autz-')) resolverAutorizacionDemo(rejectTarget.id, cambios)
+      setRows((actuales) => actuales.map((row) => (row.id === rejectTarget.id ? { ...row, ...cambios } : row)))
+      toast.success('Solicitud rechazada', 'El vendedor ve el motivo en su solicitud.')
       setRejectTarget(null)
+      load()
       return
     }
     setBusy(true)
@@ -297,7 +351,7 @@ export default function Autorizaciones() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="op-rd space-y-4">
       {/* #256/#278: barra de módulo única (identidad + acciones juntas), sin
           encabezado grande duplicado. */}
       <BarraModulo
@@ -311,34 +365,60 @@ export default function Autorizaciones() {
         ) : null}
         testId="barra-autorizaciones"
       >
-        <Button type="button" variant="outline" className="px-3 text-xs" onClick={load} disabled={loading}>
+        <Button type="button" variant="outline" className="px-3 text-xs" onClick={() => { setRefrescoPagos(n => n + 1); load() }} disabled={loading}>
           {loading ? 'Cargando…' : 'Actualizar'}
         </Button>
       </BarraModulo>
       {esDemo && (
         <Aviso tono="warn">
-          Datos ficticios: las solicitudes son de ejemplo y aprobar o rechazar queda simulado
-          (no cambia condiciones reales).
+          Datos ficticios: aprobar o rechazar se aplica en esta sesión y se reinicia al salir.
         </Aviso>
       )}
-      <Card>
-        <div className="flex flex-wrap gap-2">
+      <div className="op-rd-tabs flex flex-wrap gap-1" role="tablist" aria-label="Tipo de autorización" data-testid="autorizaciones-tabs">
+        {tabsVisibles.map(([id, etiqueta]) => {
+          const cuenta = pendientesPorTab[id] || 0
+          const activa = tab === id
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`autorizaciones-tab-${id}`}
+              aria-selected={activa}
+              aria-controls="autorizaciones-panel"
+              data-testid={`autorizaciones-tab-${id}`}
+              onClick={() => setTabUrl(id)}
+              className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${activa ? 'bg-fono/15 text-fono-light' : 'text-mute hover:bg-ink-700 hover:text-fore'}`}
+            >
+              {etiqueta}
+              {cuenta > 0 && (
+                <span className="inline-grid min-w-5 place-items-center rounded-full bg-warn/20 px-1.5 text-[11px] font-bold tabular-nums text-warn" aria-label={`${cuenta} pendiente${cuenta === 1 ? '' : 's'}`}>{cuenta > 99 ? '99+' : cuenta}</span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      <div id="autorizaciones-panel" role="tabpanel" aria-labelledby={`autorizaciones-tab-${tab}`} className="space-y-4">
+      {tab === 'pagos' ? <PagosPorVerificar onConteo={setPagosPendientes} refresco={refrescoPagos} /> : (<>
+      <Card className="op-rd-barra" data-testid="autorizaciones-barra">
+        <div className="op-rd-tabs" role="group" aria-label="Filtrar solicitudes por estado">
           {FILTERS.map(([value, label]) => (
             <button
               key={value}
               type="button"
               onClick={() => setFiltro(value)}
+              aria-pressed={filtro === value}
               className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${filtro === value ? 'bg-fono/15 text-fono-light' : 'text-mute hover:bg-ink-700 hover:text-fore'}`}
             >
               {label}
             </button>
           ))}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="op-rd-barra-filtros">
           <label htmlFor="filtro-tipo" className={ROTULO_SECCION}>Tipo</label>
           <Select id="filtro-tipo" className="w-56" value={tipo} onChange={event => setTipo(event.target.value)}>
             <option value="">Todos los tipos</option>
-            {Object.entries(KINDS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {Object.entries(KINDS).filter(([value]) => tiposDeLaTab.length ? tiposDeLaTab.includes(value) : tabDeTipo(value) === tab).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </Select>
           {tipo && <button type="button" className="text-xs font-semibold text-mute hover:text-fore" onClick={() => setTipo('')}>Quitar filtro</button>}
         </div>
@@ -350,13 +430,13 @@ export default function Autorizaciones() {
       </Card>
 
       <Card>
-        {loading && !rows.length && (
+        {loading && !rowsTab.length && (
           <div className="space-y-2" aria-busy="true">
             <Skeleton className="h-20 w-full" />
             <Skeleton className="h-20 w-full" />
           </div>
         )}
-        {!loading && !error && !rows.length && (
+        {!loading && !error && !rowsTab.length && (
           <EmptyState
             compact
             icon="check"
@@ -365,7 +445,7 @@ export default function Autorizaciones() {
           />
         )}
         <div className="overflow-x-auto" data-testid="autorizaciones-tabla">
-          <div className={cn(GRID_AUTORIZACIONES, 'px-3.5 pb-2 pt-1')}>
+          <div className={cn(GRID_AUTORIZACIONES, 'px-3.5 pb-2 pt-1 max-md:hidden')}>
             <span className={CELDA_ENCABEZADO}>Cliente</span>
             <span className={CELDA_ENCABEZADO}>Tipo</span>
             <span className={CELDA_ENCABEZADO}>Pedido</span>
@@ -375,7 +455,7 @@ export default function Autorizaciones() {
             <span className={cn(CELDA_ENCABEZADO, 'text-right')}>Acciones</span>
           </div>
           <div className="space-y-1">
-            {rows.map(row => {
+            {rowsTab.map(row => {
               const estado = STATUS[row.status] || { label: row.status, color: 'slate' }
               const propia = row.requestedById === usuario?.id
               // El dueño resuelve también lo que pidió él (trabaja solo); un
@@ -411,7 +491,7 @@ export default function Autorizaciones() {
                       : 'border-ink-600 bg-ink-800/40',
                   )}
                 >
-                  <span className={CELDA_IDENTIDAD_GRANDE} title={detalle}>
+                  <span className={cn(CELDA_IDENTIDAD_GRANDE, 'col-span-2 md:col-span-1')} title={detalle}>
                     {row.customer?.name ||
                       sujetoDe(row) ||
                       (row.kind === 'DISCOUNT' || row.kind === 'BELOW_LIST_PRICE'
@@ -458,12 +538,12 @@ export default function Autorizaciones() {
                       <span className="truncate text-[10px] text-mute">Tu solicitud</span>
                     )}
                   </span>
-                  <span className="flex items-center justify-end gap-1">
+                  <span className="col-span-2 flex items-center justify-end gap-1 md:col-span-1">
                     {puedeResolverEsta && row.status === 'PENDING' && (
                       <>
                         <Button
                           type="button"
-                          className="h-8 px-2 text-xs"
+                          className="h-11 px-3 text-xs md:h-8 md:px-2"
                           onClick={() => abrirAprobar(row)}
                         >
                           Aprobar
@@ -471,7 +551,7 @@ export default function Autorizaciones() {
                         <Button
                           type="button"
                           variant="ghost"
-                          className="h-8 px-2 text-xs"
+                          className="h-11 px-3 text-xs md:h-8 md:px-2"
                           onClick={() => {
                             setRejectNote('')
                             limpiar('motivo')
@@ -489,13 +569,20 @@ export default function Autorizaciones() {
           </div>
         </div>
       </Card>
+      </>)}
+      </div>
 
-      <Modal
+      <Popup
         open={Boolean(approveTarget)}
         onClose={() => {
           if (!busy) setApproveTarget(null)
         }}
-        title={`Aprobar ${KINDS[approveTarget?.kind] || 'solicitud'}`} size="formulario">
+        busy={busy}
+        title={`Aprobar ${KINDS[approveTarget?.kind] || 'solicitud'}`}
+        acciones={{
+          secundaria: { label: 'Cancelar', disabled: busy, onClick: () => setApproveTarget(null) },
+          primaria: { label: <><Icon name="check" className="h-4 w-4" />{busy ? 'Guardando…' : 'Aprobar'}</>, disabled: busy, onClick: confirmarAprobar },
+        }}>
         {approveTarget && (
           <div className="space-y-4">
             <p className="text-sm text-mute">
@@ -606,30 +693,20 @@ export default function Autorizaciones() {
                 placeholder="Condición acordada…"
               />
             </FormField>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setApproveTarget(null)}
-                disabled={busy}
-              >
-                Cancelar
-              </Button>
-              <Button type="button" onClick={confirmarAprobar} disabled={busy}>
-                <Icon name="check" className="h-4 w-4" />
-                {busy ? 'Guardando…' : 'Aprobar'}
-              </Button>
-            </div>
           </div>
         )}
-      </Modal>
+      </Popup>
 
-      <Modal
+      <Popup
         open={Boolean(rejectTarget)}
         onClose={() => setRejectTarget(null)}
         dirty={Boolean(rejectTarget) && rejectNote.trim() !== ''}
         busy={busy}
-        title={`Rechazar ${KINDS[rejectTarget?.kind] || 'solicitud'}`} size="formulario">
+        title={`Rechazar ${KINDS[rejectTarget?.kind] || 'solicitud'}`}
+        acciones={{
+          secundaria: { label: 'Cancelar', disabled: busy, cierra: true },
+          peligro: { label: busy ? 'Guardando…' : 'Rechazar', disabled: busy, onClick: confirmarRechazar },
+        }}>
         {rejectTarget && (
           <div className="space-y-4">
             <p className="text-sm text-mute">
@@ -652,19 +729,9 @@ export default function Autorizaciones() {
                 placeholder="Explicá al vendedor por qué no se autoriza…"
               />
             </FormField>
-            <SaveActions pendiente={busy}>
-              <Button
-                type="button"
-                variant="danger"
-                onClick={confirmarRechazar}
-                disabled={busy}
-              >
-                {busy ? 'Guardando…' : 'Rechazar'}
-              </Button>
-            </SaveActions>
           </div>
         )}
-      </Modal>
+      </Popup>
     </div>
   )
 }

@@ -14,7 +14,7 @@ async function enter(page, width, dark, vista = 'config') {
 async function extract(scope, selector) {
   await scope.locator(selector).fill('1234567')
   await scope.getByRole('button', { name: /Extraer/ }).click()
-  await expect(scope.getByRole('button', { name: 'Usar estos datos' })).toBeVisible()
+  await expect(scope.getByText(/Datos del RUC cargados|datos de ejemplo cargados/)).toBeVisible()
 }
 for (const [width, dark] of [[390, false], [1440, true]]) {
   test(`498 configuración de cuenta aplica guarda y reabre demo ${width}`, async ({ page }) => {
@@ -23,8 +23,7 @@ for (const [width, dark] of [[390, false], [1440, true]]) {
     await account.getByRole('button', { name: 'Editar', exact: true }).click()
     const oldName = await account.getByLabel('Nombre de la tienda', { exact: true }).inputValue()
     await extract(account, '#edit-ruc')
-    await expect(account.getByLabel('Nombre de la tienda', { exact: true })).toHaveValue(oldName)
-    await account.getByRole('button', { name: 'Usar estos datos' }).click()
+    await expect(account.getByText(/Datos del RUC cargados|datos de ejemplo cargados/)).toBeVisible()
     const accepted = await account.getByLabel('Nombre de la tienda', { exact: true }).inputValue()
     expect(accepted).not.toBe(oldName)
     const ruc = await account.locator('#edit-ruc').inputValue()
@@ -47,8 +46,7 @@ for (const [width, dark] of [[390, false], [1440, true]]) {
     await form.getByRole('button', { name: 'Guardar titular', exact: true }).click()
     await page.getByRole('button', { name: 'Editar ANTERIOR VIEJO TERCERO APELLIDO SEGUNDO', exact: true }).click()
     await extract(form, '#priv-doc')
-    await expect(form.locator('#priv-middle')).toHaveValue('VIEJO')
-    await form.getByRole('button', { name: 'Usar estos datos' }).click()
+    await expect(form.getByText(/Datos del RUC cargados|datos de ejemplo cargados/)).toBeVisible()
     const raw = await form.getByTestId('titular-nombre-fiscal').textContent()
     expect(raw.length).toBeGreaterThan(0)
     for (const id of ['priv-first', 'priv-middle', 'priv-other', 'priv-last', 'priv-second-last']) await expect(form.locator(`#${id}`)).toHaveValue('')
@@ -68,9 +66,14 @@ for (const [width, dark] of [[390, false], [1440, true]]) {
       const { getAccountHolders } = await import('/src/lib/accountParties.js')
       return { current: await getAccountHolders({ demo: true, empresaId: 'mobos-demo' }), other: await getAccountHolders({ demo: true, empresaId: 'otra-empresa-498' }) }
     })
-    expect(stored.current).toHaveLength(1)
-    expect(stored.current[0].nameOfficial).toBe(raw)
-    expect(stored.current[0].personConfirmed).toBe(true)
+    // La demo arranca con sus titulares ficticios; el nuevo se suma a ellos y
+    // la otra empresa no ve ninguno.
+    const { TITULARES_FISCALES_DEMO } = await page.evaluate(async () => import('/src/lib/demo/datosFiscales.js').then(m => ({ TITULARES_FISCALES_DEMO: m.TITULARES_FISCALES_DEMO })))
+    expect(stored.current).toHaveLength(TITULARES_FISCALES_DEMO.length + 1)
+    const nuevo = stored.current.filter(holder => !TITULARES_FISCALES_DEMO.some(semilla => semilla.id === holder.id))
+    expect(nuevo).toHaveLength(1)
+    expect(nuevo[0].nameOfficial).toBe(raw)
+    expect(nuevo[0].personConfirmed).toBe(true)
     expect(stored.other).toEqual([])
     verifyApi()
   })
@@ -89,7 +92,7 @@ for (const [kind, name] of [['titular', 'Ana Prueba'], ['empresa', 'Empresa Fict
     await page.getByRole('button', { name: `Guardar ${kind}`, exact: true }).click()
     await expect(page.getByRole('button', { name: `Editar ${name}`, exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Abrir cuentas', exact: true }).click()
-    await page.getByRole('button', { name: 'Añadir cuenta', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Agregar cuenta', exact: true }).first().click()
     await page.locator('#pa-kind').selectOption('PIX')
     await page.locator('#pa-holder').fill(name)
     await expect(page.getByRole('option', { name: new RegExp(name) })).toBeVisible()
@@ -98,10 +101,16 @@ for (const [kind, name] of [['titular', 'Ana Prueba'], ['empresa', 'Empresa Fict
     await expect(page.getByText(`${kind === 'titular' ? 'Titular registrado' : 'Empresa registrada'} · se completa solo`, { exact: true })).toBeVisible()
     const stored = await page.evaluate(async () => {
       const { getAccountHolders, getPrivateCompanies } = await import('/src/lib/accountParties.js')
-      return { active: [await getAccountHolders({ demo: true, empresaId: 'empresa-qa-498' }), await getPrivateCompanies({ demo: true, empresaId: 'empresa-qa-498' })], other: [await getAccountHolders({ demo: true, empresaId: 'mobos-demo' }), await getPrivateCompanies({ demo: true, empresaId: 'mobos-demo' })] }
+      const { TITULARES_FISCALES_DEMO, EMPRESAS_FISCALES_DEMO } = await import('/src/lib/demo/datosFiscales.js')
+      return {
+        active: [await getAccountHolders({ demo: true, empresaId: 'empresa-qa-498' }), await getPrivateCompanies({ demo: true, empresaId: 'empresa-qa-498' })],
+        other: [await getAccountHolders({ demo: true, empresaId: 'mobos-demo' }), await getPrivateCompanies({ demo: true, empresaId: 'mobos-demo' })],
+        semilla: [TITULARES_FISCALES_DEMO, EMPRESAS_FISCALES_DEMO],
+      }
     })
     expect(stored.active[kind === 'titular' ? 0 : 1]).toHaveLength(1)
-    expect(stored.other).toEqual([[], []])
+    // La empresa demo conserva solo su semilla: lo creado en la otra empresa no se cruza.
+    expect(stored.other).toEqual(stored.semilla)
     await page.locator('#pa-name').fill(`Cuenta QA ${kind}`)
     await page.getByRole('button', { name: 'Guardar cuenta', exact: true }).click()
     await expect(page.getByRole('button', { name: `Editar Cuenta QA ${kind}`, exact: true })).toBeVisible()
@@ -121,7 +130,7 @@ test('498 edición manual del nombre elimina identidad fiscal anterior al guarda
   const account = page.getByTestId('cuenta-form')
   await account.getByRole('button', { name: 'Editar', exact: true }).click()
   await extract(account, '#edit-ruc')
-  await account.getByRole('button', { name: 'Usar estos datos' }).click()
+  await expect(account.getByText(/Datos del RUC cargados|datos de ejemplo cargados/)).toBeVisible()
   await account.getByLabel('Correo de la empresa', { exact: true }).fill('qa@example.invalid')
   await account.getByRole('button', { name: 'Guardar cambios', exact: true }).click()
   const read = () => page.evaluate(async () => (await import('/src/lib/demoAccountIdentity.js')).leerIdentidadCuentaDemo('mobos-demo'))

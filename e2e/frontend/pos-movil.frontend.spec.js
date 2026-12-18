@@ -58,7 +58,9 @@ for (const width of [360, 390]) {
   test(`celular ${width}: inicio con acciones en 2 columnas y sin scroll horizontal`, async ({ page }) => {
     await enterPos(page, width)
     const tiles = page.getByTestId('pos-acciones-movil').locator('button')
-    expect(await tiles.count()).toBeGreaterThanOrEqual(8)
+    // Cliente, envío y nota en mosaico; el resto vive bajo «Más acciones» (menú único).
+    expect(await tiles.count()).toBeGreaterThanOrEqual(4)
+    await expect(page.getByTestId('pos-acciones-movil').getByRole('button', { name: /Más acciones/ })).toBeVisible()
     const a = await tiles.nth(0).boundingBox()
     const b = await tiles.nth(1).boundingBox()
     const c = await tiles.nth(2).boundingBox()
@@ -105,7 +107,7 @@ for (const width of [360, 390]) {
     expect(await medios.count()).toBeGreaterThanOrEqual(3)
     const m0 = await medios.first().boundingBox()
     expect(m0.height).toBeGreaterThanOrEqual(44)
-    expect(m0.width).toBeGreaterThan(width * 0.8)
+    expect(m0.width, 'los medios son tarjetas de dos columnas').toBeGreaterThan(width * 0.38)
     if (width === 390) await captura(page, `${out}/${width}-cobro.png`)
 
     // Pago dividido: primero 40 % por transferencia con el teclado propio.
@@ -408,13 +410,15 @@ test('celular 390: el vuelto de una venta no reaparece en la siguiente venta sin
   await expect(page.getByTestId('exito-vuelto')).toHaveCount(0)
 })
 
-test('escritorio 1440 no cambia: columnas 50/50 y sin barra ni hojas del celular', async ({ page }) => {
+test('escritorio 1440: catálogo + ticket fijo y sin barra ni hojas del celular', async ({ page }) => {
   await enterPos(page, 1440, 900)
   await expect(page.getByTestId('pos-movil')).toHaveCount(0)
   await expect(page.getByTestId('pos-barra-carrito')).toHaveCount(0)
   const izq = await page.getByTestId('pos-bloque-productos').boundingBox()
-  const der = await page.getByTestId('pos-bloque-carrito').boundingBox()
-  expect(Math.abs(izq.width - der.width)).toBeLessThanOrEqual(24)
+  const der = await page.getByTestId('pos-columna-venta').boundingBox()
+  // Rediseño total: ticket de 440 px a 1440.
+  expect(Math.abs(der.width - 440)).toBeLessThanOrEqual(2)
+  expect(izq.width).toBeGreaterThan(der.width)
 })
 
 // #485: adaptación sobre los flujos actuales, sin otra fuente de dinero/stock.
@@ -456,7 +460,7 @@ for (const width of [360, 390]) for (const dark of [false, true]) {
     for (const boton of await botones.all()) { const box = await boton.boundingBox(); if (box) expect(box.height).toBeGreaterThanOrEqual(44) }
     await sinScrollHorizontal(page, width)
     if (width === 360 && !dark) await page.screenshot({ path: `${out}/485-pedido360.png` })
-    await page.getByRole('button', { name: /^Cobrar saldo/ }).click()
+    await page.getByTestId('pedido-cobrar').click()
     const pagos = page.getByRole('dialog', { name: /^Pagos ·/ })
     await expect(pagos).toHaveClass(/ventana-detalle/)
     await expect(pagos.getByTestId('pagos-resumen')).toContainText('Gs 80.000')
@@ -531,7 +535,7 @@ for (const [width, dark] of [[390, false], [1440, true]]) {
     for (const [action, title] of [['Cambiar de usuario', 'Cambiar vendedor'], ['Cerrar sesión', '¿Cerrar sesión?']]) {
       await pin.getByRole('button', { name: action, exact: true }).click()
       const cover = page.getByTestId('bloqueo-fondo-opaco')
-      const dialog = cover.getByRole('dialog', { name: title, exact: true })
+      const dialog = cover.getByRole(title === 'Cambiar vendedor' ? 'dialog' : 'alertdialog', { name: title, exact: true })
       await expect(dialog).toBeVisible()
       await expect(pin).toHaveCount(0)
       const protection = await cover.evaluate(el => {
@@ -546,7 +550,7 @@ for (const [width, dark] of [[390, false], [1440, true]]) {
       await expect(cover).toHaveCount(0)
     }
     await pin.getByRole('button', { name: 'Cerrar sesión', exact: true }).click()
-    await page.getByRole('dialog', { name: '¿Cerrar sesión?', exact: true }).getByRole('button', { name: 'Salir', exact: true }).click()
+    await page.getByRole('alertdialog', { name: '¿Cerrar sesión?', exact: true }).getByRole('button', { name: 'Salir', exact: true }).click()
     await expect(page.getByTestId('shell')).toHaveCount(0)
   })
 }

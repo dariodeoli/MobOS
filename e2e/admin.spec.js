@@ -14,7 +14,7 @@ test.describe('owner panel', () => {
   test('resumen shows the dashboard KPIs', async ({ page }) => {
     await page.goto('/resumen')
     await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible()
-    for (const label of ['Vendido', 'Cobrado', 'Por cobrar', 'Ganancia', 'Ventas']) {
+    for (const label of ['Vendido', 'Cobrado', 'Por cobrar', 'Ganancia']) {
       await expect(page.getByText(label, { exact: true }).first()).toBeVisible()
     }
   })
@@ -516,7 +516,7 @@ test('configuración → sube el logo de la empresa y lo quita', async ({ page }
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
     'base64',
   )
-  await page.goto('/configuracion/organizacion')
+  await page.goto('/configuracion/negocio')
   // #299: el logo vive en la sección Identidad visual.
   await page.getByTestId('organizacion-secciones').getByRole('tab', { name: 'Identidad visual', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Logo de la empresa' })).toBeVisible()
@@ -620,7 +620,7 @@ test('solicitudes → pedir mayorista desde la ficha y aprobarla en Autorizacion
   await expect(vendedor.getByText('Solicitud enviada', { exact: false })).toBeVisible()
   await contextoVendedor.close()
 
-  await page.goto('/autorizaciones')
+  await page.goto('/autorizaciones?tab=precios')
   await expect(page.getByRole('region', { name: 'Autorizaciones comerciales' })).toBeVisible()
   const fila = page.getByTestId('autorizacion-fila').filter({ hasText: nombre }).first()
   await expect(fila).toBeVisible()
@@ -633,7 +633,7 @@ test('solicitudes → pedir mayorista desde la ficha y aprobarla en Autorizacion
 
   // La bandeja es una sola: la tarjeta duplicada de Configuración se eliminó.
   // #IA: se revisa Organización (la sección que reúne negocio y datos).
-  await page.goto('/configuracion/organizacion')
+  await page.goto('/configuracion/negocio')
   await expect(page.getByRole('heading', { name: 'Solicitudes del cliente' })).toHaveCount(0)
   // Las plantillas ya no viven dentro de Configuración: tienen vista propia.
   await page.goto('/plantillas')
@@ -670,7 +670,7 @@ test('autorizaciones → el dueño resuelve su propia solicitud', async ({ page 
   await page.getByRole('button', { name: 'Enviar solicitud' }).click()
   await expect(page.getByText('Solicitud enviada', { exact: false })).toBeVisible()
 
-  await page.goto('/autorizaciones')
+  await page.goto('/autorizaciones?tab=precios')
   const fila = page.getByTestId('autorizacion-fila').filter({ hasText: nombre }).first()
   await expect(fila).toContainText('Tu solicitud')
   await fila.getByRole('button', { name: 'Aprobar' }).click()
@@ -834,7 +834,8 @@ test.describe('mini CRM de clientes', () => {
 
     await ficha.getByRole('tab', { name: /^Estadísticas/ }).click()
     await expect(ficha.getByText('Frecuencia')).toBeVisible()
-    await expect(ficha.getByText('Antigüedad')).toBeVisible()
+    // La columna lateral (siempre visible) también dice «Antigüedad:»: acá es la señal de Estadísticas.
+    await expect(ficha.getByText('Antigüedad', { exact: true })).toBeVisible()
     await expect(ficha.getByText('Gasto por mes')).toBeVisible()
 
     await ficha.getByRole('tab', { name: /^Datos/ }).click()
@@ -1145,10 +1146,11 @@ test('portal: el enlace vigente avisa y se puede regenerar', async ({ page }) =>
   // Reabrir: el enlace no se vuelve a mostrar, pero Regenerar está disponible.
   await ficha.getByRole('button', { name: 'Portal del cliente' }).click()
   await expect(page.getByText(/Ya hay un enlace vigente/)).toBeVisible()
-  const regenerar = ficha.getByRole('button', { name: 'Regenerar' })
+  const regenerar = page.getByRole('dialog', { name: 'Portal del cliente' }).getByRole('button', { name: 'Regenerar' })
   await expect(regenerar).toBeEnabled()
   await regenerar.click()
-  await ficha.getByRole('button', { name: 'Regenerar', exact: true }).last().click()
+  // La confirmación es un Popup propio (alertdialog) montado en el body.
+  await page.getByRole('alertdialog', { name: /Regenerar enlace del portal/ }).getByRole('button', { name: 'Regenerar', exact: true }).click()
   await expect(page.getByAltText('QR del portal del cliente')).toBeVisible({ timeout: 15000 })
   const segundoEnlace = await page.locator('p.break-all').textContent()
   expect(segundoEnlace).toContain('/cuenta/')
@@ -1282,7 +1284,7 @@ test('servicio y garantías: la garantía pasa al taller con su historial', asyn
 
   // Conversión: se crea la orden desde el caso y el vínculo queda audible.
   await filaDe('GARANTIA').getByRole('button', { name: 'Pasar a servicio' }).click()
-  const dialogo = page.getByRole('dialog', { name: 'Pasar la garantía a servicio' })
+  const dialogo = page.getByRole('alertdialog', { name: 'Pasar la garantía a servicio' })
   await expect(dialogo.getByText(/conserva su historial/)).toBeVisible()
   await dialogo.getByRole('button', { name: 'Pasar a servicio' }).click()
   await expect(page.getByText(/quedó vinculada y el historial se conserva/)).toBeVisible()
@@ -1332,10 +1334,8 @@ test('el header usa el candado y lo destructivo vive en Configuración (#228/#26
   await expect(page.locator('#pref-bloqueo')).toBeVisible()
   await page.screenshot({ path: 'test-results/qa-228/03-preferencias.jpg', type: 'jpeg', quality: 70 })
 
-  // Eliminar empresa: Configuración → Organización, con reauth + palabra ELIMINAR.
-  await selectConfigSection(page, 'Organización')
-  // #299: archivar/eliminar y la verificación de identidad están en Zona de peligro.
-  await page.getByTestId('organizacion-secciones').getByRole('tab', { name: 'Zona de peligro', exact: true }).click()
+  // Eliminar empresa: Configuración → Mi cuenta › Zona de peligro, con reauth + palabra ELIMINAR.
+  await expect(page.getByTestId('zona-peligro')).toBeVisible()
   await expect(page.getByText('Eliminar empresa definitivamente')).toBeVisible()
   await page.getByLabel('Contraseña para reautenticar').fill(SEED.company.password)
   await page.getByLabel('Contraseña para reautenticar').press('Enter')

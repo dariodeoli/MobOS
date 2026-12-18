@@ -1,3 +1,4 @@
+import { updateOrderComment } from '../../../../lib/order-comment-service'
 import { prisma } from '../../../../lib/prisma'
 import { netPaid } from '../../../../lib/payment-net-pure'
 import { attachSerialsToOrderItem } from '../../../../lib/order-serials'
@@ -10,8 +11,12 @@ import { consumeAuthorization, usableAuthorization } from '../../../../lib/autho
 import { serialKey } from '../../../../lib/validation'
 import { numero } from '../../../../lib/montos'
 import { withItemWarranty } from '../../../../lib/order-warranty'
+import { withItemThumbs } from '../../../../lib/order-item-thumbs'
 import { canSeeCostForSession, redactOrderCosts } from '../../../../lib/cost-visibility'
 import { assertCreditAvailableForDelivery, assertCreditCleared, assertNoCreditAuthorization, withCreditAuthorization } from '../../../../lib/credit-authorization'
+import { creditTermEnabled, effectiveCreditLimits, parseCreditConfig, resolveCreditTerm } from '../../../../lib/credit-config'
+import { assertNoPaymentInVerification } from '../../../../lib/payment-verification'
+import { estadoSobrePedidoDeOrden } from '../../../../lib/backorder-order'
 
 const orderInclude = Prisma.validator<Prisma.OrderInclude>()({
   items: true,
@@ -19,6 +24,7 @@ const orderInclude = Prisma.validator<Prisma.OrderInclude>()({
     include: {
       proofs: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
       createdBy: { select: { id: true, name: true } },
+      reconciliation: { select: { state: true, note: true, resolvedVia: true, resolvedAt: true, verifiedBy: { select: { id: true, name: true } } } },
     },
   },
   customer: { include: { addresses: { orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }] } } },
@@ -36,7 +42,10 @@ export async function GET(request: Request, context: { params: Promise<{ orderId
   const order = await prisma.order.findFirst({ where: { id: orderId, tenantId: tenant }, include: orderInclude })
   if (!order || !canAccessOrder(session.user, order)) return error('Pedido no encontrado.', 404)
   // `warrantyDays` por línea: el comprobante imprime la garantía de cada equipo (#461).
-  return json(await withCreditAuthorization(prisma, tenant, await withItemWarranty(prisma, redactOrderCosts(order, (await canSeeCostForSession(session))))))
+  const respuesta = await withCreditAuthorization(prisma, tenant, await withItemThumbs(prisma, tenant, await withItemWarranty(prisma, redactOrderCosts(order, (await canSeeCostForSession(session))))))
+  // Venta sin stock: estado en vivo por línea y del pedido (la línea más atrasada). Sin costos.
+  const sobrePedido = await estadoSobrePedidoDeOrden(prisma, tenant, { id: order.id, fulfillmentStatus: order.fulfillmentStatus, expectedAt: order.expectedAt, deliveryType: order.deliveryType, items: order.items })
+  return json({ ...respuesta, sobrePedido: sobrePedido.estado ? sobrePedido : null })
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ orderId: string }> }) {
@@ -53,12 +62,25 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
       where: { id: orderId, tenantId: tenant },
       include: {
         items: true,
-        payments: { select: { amountPyg: true, status: true } },
-        customer: { select: { id: true, name: true, creditLimitPyg: true, creditDays: true } },
+        payments: { select: { amountPyg: true, status: true, method: true } },
+        customer: { select: { id: true, name: true, creditLimitPyg: true, creditDays: true, creditTolerancePct: true, creditTermMode: true, creditDayOfMonth: true, creditInstallments: true } },
       },
     })
     if (!existing || !canAccessOrder(session.user, existing)) return error('Pedido no encontrado.', 404)
     if (existing.status === 'CANCELLED') throw new InputError('Un pedido cancelado no admite cambios.', 409)
+
+    // La deuda a crédito/fiado/cuotas pertenece al cliente: con saldo pendiente
+    // el pedido no cambia de titular ni queda sin cliente (409 con motivo claro).
+    const assertClienteEditable = () => {
+      const pendiente = Number(existing.totalPyg) - Number(netPaid(existing.payments))
+      if (pendiente > 0 && (existing.creditDays || existing.dueAt)) {
+        throw new InputError('El pedido tiene saldo a crédito pendiente: cobralo antes de cambiar o quitar el cliente.', 409)
+      }
+      // El saldo a favor pertenece a la ficha del cliente: si se aplicó a este pedido, el cliente no se toca.
+      if (existing.payments.some(pago => pago.method === 'STORE_CREDIT' && pago.status !== 'REJECTED' && pago.status !== 'REFUNDED')) {
+        throw new InputError('El pedido usó saldo a favor de este cliente: no se puede cambiar ni quitar el cliente.', 409)
+      }
+    }
 
     // ── Entregar equipos sobre pedido: agregar IMEI/seriales a una línea ──
     if (body.action !== undefined) {
@@ -70,7 +92,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
           : null
         if (customerId && !customer) throw new InputError('Cliente no encontrado.')
         const updated = await prisma.$transaction(async tx => {
-          if (customerId !== existing.customerId) await assertNoCreditAuthorization(tx, tenant, existing.id)
+          if (customerId !== existing.customerId) { assertClienteEditable(); await assertNoCreditAuthorization(tx, tenant, existing.id) }
           const order = await tx.order.update({ where: { id: existing.id }, data: { customerId } })
           await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: customerId ? 'ORDER_CUSTOMER_CHANGED' : 'ORDER_CUSTOMER_REMOVED', entity: 'Order', entityId: existing.id, metadata: { previousCustomerId: existing.customerId, previousCustomerName: existing.customer?.name || null, customerId, customerName: customer?.name || null } } })
           return order
@@ -94,7 +116,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
             : phone
               ? await tx.customer.findFirst({ where: { tenantId: tenant, phone, archivedAt: null }, select: { id: true, name: true, phone: true } })
               : await tx.customer.findFirst({ where: { tenantId: tenant, archivedAt: null, name: { equals: nombre, mode: 'insensitive' } }, select: { id: true, name: true, phone: true } })
-          if (existente?.id !== existing.customerId) await assertNoCreditAuthorization(tx, tenant, existing.id)
+          if (existente?.id !== existing.customerId) { assertClienteEditable(); await assertNoCreditAuthorization(tx, tenant, existing.id) }
           const ficha = existente || (await tx.customer.create({ data: { tenantId: tenant, createdById: session.user.id, name: nombre, ...(phone ? { phone, countryCode } : {}), ...(document ? { document } : {}), ...(email ? { email } : {}) }, select: { id: true, name: true, phone: true } }))
           await tx.order.update({ where: { id: existing.id }, data: { customerId: ficha.id } })
           await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'ORDER_CUSTOMER_CREATED', entity: 'Order', entityId: existing.id, metadata: { customerId: ficha.id, customerName: ficha.name, matched: Boolean(existente) } } })
@@ -144,14 +166,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
 
     // ── Factura a otro titular y comentario ──
     if (body.billingName !== undefined || body.billingDocument !== undefined || body.notes !== undefined) {
-      const billingName = body.billingName === undefined ? undefined : textInput(body.billingName, 'Titular de factura', 200)
-      const billingDocument = body.billingDocument === undefined ? undefined : textInput(body.billingDocument, 'RUC de factura', 100)
-      const notes = body.notes === undefined ? undefined : textInput(body.notes, 'Comentario', 2000)
-      if (billingName === undefined && billingDocument === undefined && notes === undefined) throw new InputError('Datos de factura inválidos.')
       const order = await prisma.$transaction(async tx => {
-        const updated = await tx.order.update({ where: { id: existing.id }, data: { ...(billingName === undefined ? {} : { billingName }), ...(billingDocument === undefined ? {} : { billingDocument }), ...(notes === undefined ? {} : { notes }) }, include: orderInclude })
-        await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'ORDER_BILLING_UPDATED', entity: 'Order', entityId: existing.id, metadata: { billingName: updated.billingName, hasDocument: Boolean(updated.billingDocument) } } })
-        return updated
+        await updateOrderComment(tx, { id: session.user.id, tenantId: tenant }, existing.id, body)
+        return tx.order.findUniqueOrThrow({ where: { id: existing.id }, include: orderInclude })
       })
       return json(redactOrderCosts(order, (await canSeeCostForSession(session))))
     }
@@ -179,12 +196,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
       // Una venta que superó el crédito del cliente no sale hasta que un
       // administrador o gerente la autorice (ni siquiera lo salta un admin).
       entregando = true
+      // Un cobro en verificación frena la entrega ANTES de mirar el crédito: si no, un cliente con
+      // crédito convertiría en silencio un PIX pendiente en venta a crédito.
+      await assertNoPaymentInVerification(prisma, tenant, existing.id)
       await assertCreditCleared(prisma, tenant, existing.id) // chequeo temprano; el definitivo va en la transacción
       const pagado = netPaid(existing.payments)
       pendingDeliveryPyg = Math.max(0, numero(existing.totalPyg) - pagado)
       if (pendingDeliveryPyg > 0) {
-        const credito = existing.customer && numero(existing.customer.creditLimitPyg) > 0 && Number(existing.customer.creditDays || 0) > 0
-          ? { creditDays: Number(existing.customer.creditDays) }
+        const tenantRow = await prisma.tenant.findUnique({ where: { id: tenant }, select: { settings: true } })
+        const config = parseCreditConfig(tenantRow?.settings)
+        const credito = existing.customer && effectiveCreditLimits(existing.customer, config).limitPyg > 0 && creditTermEnabled(existing.customer, config)
+          ? resolveCreditTerm({ customer: existing.customer, config, unpaidPyg: pendingDeliveryPyg })
           : null
         if (credito) {
           // Entregar con saldo convierte el pedido en venta a crédito: el crédito
@@ -192,7 +214,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
           // vs. el límite). Si lo supera, hace falta la autorización de crédito.
           if (!existing.creditDays) {
             creditGate = { customerId: existing.customer!.id, pendingPyg: pendingDeliveryPyg }
-            creditUpdate = { creditDays: credito.creditDays, dueAt: new Date(Date.now() + credito.creditDays * 86400000) }
+            creditUpdate = { creditDays: credito.creditDays, dueAt: credito.dueAt }
           }
         } else if (!canApproveOrderDiscount(session.user)) {
           const rawDeliveryAuthorizationId = body.deliveryAuthorizationId
@@ -207,6 +229,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ order
     }
     const order = await prisma.$transaction(async tx => {
       if (entregando) {
+        await assertNoPaymentInVerification(tx, tenant, existing.id)
         await assertCreditCleared(tx, tenant, existing.id)
         if (creditGate) await assertCreditAvailableForDelivery(tx, { tenantId: tenant, orderId: existing.id, customerId: creditGate.customerId, pendingPyg: creditGate.pendingPyg })
       }

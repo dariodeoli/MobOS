@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openShellDestination } from '../helpers/shell-navigation.js'
+import { esperarAnimaciones } from '../helpers/animaciones.js'
+import { openShellDestination, shellSubmenuLateral } from '../helpers/shell-navigation.js'
 import { expectLayoutContract, measureLayout } from './helpers/layoutContract.js'
+import { entrarDemoComo } from '../helpers/demo.js'
 
 // Unit 2C (Ventas e Inicio): QA-A on Inicio, /ops, Pedidos, Cotizaciones,
 // Clientes, Entregas and Taller at 375/768/1280/1440, light and dark. Demo
@@ -26,7 +28,7 @@ async function enterDemo(page, role = 'Dueño') {
   await page.route(/https:\/\//, route => route.abort())
   await page.addInitScript(() => sessionStorage.setItem('mobos:demo-guia-vista', '1'))
   await page.goto('/demo', { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: `Entrar como ${role}`, exact: true }).click()
+  await entrarDemoComo(page, role)
   await expect(page.getByTestId('shell')).toBeVisible()
 }
 
@@ -45,6 +47,7 @@ async function settle(page) {
   await expect(page.locator('main[aria-busy="true"]')).toHaveCount(0)
   await expect(page.locator('main').first()).toContainText(/\S/)
   await page.waitForTimeout(150)
+  await esperarAnimaciones(page)
 }
 
 async function check(page, label) {
@@ -71,13 +74,12 @@ for (const dark of [false, true]) {
         await settle(page)
         await check(page, `${screen} · ${width}px · ${dark ? 'dark' : 'light'}`)
       }
-      // /ops lives outside the panel shell: same contract, same session.
-      await page.goto('/ops', { waitUntil: 'domcontentloaded' })
+      // /ops se muestra dentro del shell del panel: mismo contrato, misma sesión.
+      await openShellDestination(page, 'Tablero de operaciones')
+      await expect(page.getByTestId('shell')).toBeVisible()
       await expect(page.getByTestId('ops-tablero')).toBeVisible()
       await expect(page.getByTestId('ops-actualizado')).toBeVisible()
       await check(page, `Operaciones · ${width}px · ${dark ? 'dark' : 'light'}`)
-      await page.goBack({ waitUntil: 'domcontentloaded' })
-      await expect(page.getByTestId('shell')).toBeVisible()
     }
   })
 }
@@ -118,7 +120,8 @@ test('Inicio: Vendedor muestra el nombre completo a 1280, "Para resolver hoy" al
 test('Operaciones: badge "Demo", KPIs de 2 columnas compactos y botones de 44px en celular', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await enterDemo(page)
-  await page.goto('/ops', { waitUntil: 'domcontentloaded' })
+  await openShellDestination(page, 'Tablero de operaciones')
+  await expect(page.getByTestId('shell')).toBeVisible()
   await expect(page.getByTestId('ops-tablero')).toBeVisible()
   const badge = page.getByTestId('ops-actualizado')
   await expect(badge).toContainText(/^Demo/)
@@ -127,8 +130,31 @@ test('Operaciones: badge "Demo", KPIs de 2 columnas compactos y botones de 44px 
   const b = await page.getByTestId('ops-kpi-pedidos').boundingBox()
   expect(Math.abs(a.y - b.y), 'dos KPIs por fila').toBeLessThanOrEqual(1)
   expect(a.height, 'KPI compacto').toBeLessThanOrEqual(96)
-  for (const target of [page.getByTestId('ops-refrescar'), page.getByRole('link', { name: /Volver a la app/ })])
-    expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  expect((await page.getByTestId('ops-refrescar').boundingBox()).height).toBeGreaterThanOrEqual(44)
+  // Embebido: sin enlace «Volver a la app» (el shell ya es la navegación).
+  await expect(page.getByRole('link', { name: /Volver a la app/ })).toHaveCount(0)
+})
+
+test('Inicio → Operaciones mantiene el shell (header y navegación) sin recarga completa', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await enterDemo(page)
+  await openShellDestination(page, 'Inicio')
+  await page.evaluate(() => { window.__sinRecarga = true })
+  await openShellDestination(page, 'Tablero de operaciones')
+  await expect(page).toHaveURL(/\/ops$/)
+  await expect(page.getByTestId('ops-tablero')).toBeVisible()
+  await expect(page.getByTestId('shell')).toBeVisible()
+  // Escritorio con el menú expandido: las páginas de Inicio van en el submenú lateral.
+  const inicio = await shellSubmenuLateral(page)
+  await expect(inicio.locator('[data-shell-sub="resumen"]')).toBeVisible()
+  await expect(inicio.locator('[data-shell-sub="ops"]')).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByTestId('shell-contexto').locator('[data-tab-id="ops"]')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('shell-lateral')).toBeVisible()
+  expect(await page.evaluate(() => window.__sinRecarga), 'no hubo recarga completa').toBe(true)
+  // Abrir /ops directo muestra lo mismo dentro del shell.
+  await page.goto('/ops', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('shell')).toBeVisible()
+  await expect(page.getByTestId('ops-tablero')).toBeVisible()
 })
 
 test('Cotizaciones: "Más" es un botón de 44px y "Más estados" despliega chips, sin selects', async ({ page }) => {
@@ -286,7 +312,7 @@ for (const [width, height, maxTop, maxHeader] of [
     await expect(page.getByTestId('shell-contexto')).toHaveCount(0)
     await expect(page.getByTestId('shell-pestanas')).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^[A-Z]{2,}-#?\d+/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^#?[A-Z]{2,}-#?\d+/)
     const back = page.getByTestId('record-header-back')
     expect((await back.boundingBox()).height, 'volver 44px').toBeGreaterThanOrEqual(44)
     await expect(page.getByTestId('volver-al-pos')).toBeVisible()
@@ -306,6 +332,78 @@ for (const [width, height, maxTop, maxHeader] of [
     await expect(page.getByTestId('ventas-pedidos-f3')).toBeVisible()
     await expect(page.getByTestId('record-header')).toHaveCount(0)
   })
+}
+
+// #615: el encabezado de un pedido comparte un único ritmo vertical con los
+// selectores del shell. Medimos los controles reales (incluido el badge de
+// notificaciones) para evitar que una regla de una pantalla vuelva a desfasar
+// la barra en otra resolución o con el rail plegado.
+for (const width of [360, 390, 768, 1024, 1280, 1440]) {
+  for (const dark of [false, true]) {
+    test(`#615 encabezado del pedido centrado ${width}px ${dark ? 'oscuro' : 'claro'}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width < 500 ? 844 : 900 })
+      await enterDemo(page)
+      if (dark) await setDark(page)
+      await openShellDestination(page, 'Pedidos')
+      await settle(page)
+      await page.getByTestId('pedido-fila').first().click()
+      await expect(page.getByTestId('record-header')).toBeVisible()
+      await settle(page)
+
+      const controls = page.locator([
+        '[data-testid="record-header-back"]',
+        '[data-testid="pedido-anterior"]',
+        '[data-testid="pedido-siguiente"]',
+        '[data-testid="pedido-acciones"] > button',
+        '[data-testid="pedido-acciones"] [role="group"] > button',
+        '[data-testid="pedido-acciones"] > span[role="button"]',
+        '[data-testid="shell-sucursal-desktop"]:visible',
+        '[data-testid="notificaciones-aviso"]:visible',
+        '[data-testid="shell-tema"]:visible',
+      ].join(','))
+      const validar = async (rail) => {
+        const geometry = await controls.evaluateAll(nodes => nodes
+          .map(node => {
+            const r = node.getBoundingClientRect()
+            return { testid: node.dataset.testid || node.getAttribute('aria-label') || node.textContent.trim().slice(0, 20), x: r.x, y: r.y, width: r.width, height: r.height }
+          })
+          .filter(item => item.width > 0 && item.height > 0))
+        expect(geometry.length, 'controles visibles del encabezado').toBeGreaterThanOrEqual(width >= 1024 ? 6 : 4)
+        if (width >= 1280) {
+          const centers = geometry.map(item => item.y + item.height / 2)
+          expect(Math.max(...centers) - Math.min(...centers), `centros alineados con rail ${rail}`).toBeLessThanOrEqual(2)
+        } else {
+          // En celular la barra puede ocupar dos filas; cada fila es una unidad
+          // intencional y sus controles deben seguir compartiendo centro.
+          const rows = new Map()
+          for (const item of geometry) {
+            const row = Math.round(item.y)
+            const centers = rows.get(row) || []
+            centers.push(item.y + item.height / 2)
+            rows.set(row, centers)
+          }
+          for (const centers of rows.values())
+            expect(Math.max(...centers) - Math.min(...centers), 'centros verticales en cada fila móvil').toBeLessThanOrEqual(2)
+        }
+        for (const item of geometry) {
+          expect(item.height, `${item.testid} target`).toBeGreaterThanOrEqual(44)
+          expect(item.x, `${item.testid} x`).toBeGreaterThanOrEqual(-1)
+          expect(item.x + item.width, `${item.testid} ancho`).toBeLessThanOrEqual(width + 1)
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), `sin overflow horizontal ${rail}`).toBe(false)
+        if (process.env.MOBOS_615_SHOTS === '1')
+          await page.screenshot({ path: `/tmp/mobos-ui-615/${width}-${dark ? 'dark' : 'light'}-${rail}.png` })
+      }
+
+      if (width >= 1024) {
+        await validar('expandido')
+        const collapse = page.getByTestId('shell-lateral').getByRole('button', { name: 'Colapsar menú', exact: true })
+        await collapse.click()
+        await expect(page.getByTestId('shell')).toHaveAttribute('data-shell-collapsed', '1')
+        await validar('plegado')
+      } else await validar('móvil')
+    })
+  }
 }
 
 // Taller (#396/#448): cápsulas con borde de 1 y 2 por fila en celular y tablet y,
@@ -424,6 +522,9 @@ for (const dark of [false, true]) {
             interiores: [...el.querySelectorAll('[data-testid="catalogo-tabla"], [data-testid="servicio-tabla"]')].filter(visible).map(nodo => ({ ancho: nodo.clientWidth, contenido: nodo.scrollWidth })),
             pequenos: botones.filter(nodo => { const r = nodo.getBoundingClientRect(); return r.height < 43.9 || r.width < 43.9 }).map(nodo => nodo.getAttribute('aria-label') || nodo.textContent.trim() || nodo.title),
             primeraOrden: el.querySelector('[data-testid="servicio-fila"]')?.getBoundingClientRect().top,
+            // Selector «Ver taller o garantías» (siempre visible desde el submenú lateral):
+            // su fila más el espacio (space-y-4) se descuenta del presupuesto de controles.
+            selector: (() => { const fila = document.querySelector('[data-testid="servicio-garantias"] > div:first-child'); return fila ? fila.getBoundingClientRect().height + 16 : 0 })(),
           }
         })
         const etiqueta = `${ruta} ${width}px ${dark ? 'dark' : 'light'}`
@@ -431,7 +532,11 @@ for (const dark of [false, true]) {
         expect.soft(medidas.scroll, etiqueta).toBe(false)
         for (const caja of medidas.interiores) expect.soft(caja.contenido, etiqueta).toBeLessThanOrEqual(caja.ancho)
         if (width < 1024) expect.soft(medidas.pequenos, etiqueta).toEqual([])
-        if (ruta === '/servicio' && width < 640) expect.soft(medidas.primeraOrden, 'Primera orden accesible sin nueve filas de controles').toBeLessThanOrEqual(430)
+        if (ruta === '/servicio' && width < 640) {
+          // Una sola fila de selector de vista (≤ 56 px + 16 de separación) y después el mismo presupuesto de antes.
+          expect.soft(medidas.selector, 'selector de vista en una fila').toBeLessThanOrEqual(72)
+          expect.soft(medidas.primeraOrden - medidas.selector, 'Primera orden accesible sin nueve filas de controles').toBeLessThanOrEqual(430)
+        }
       }
     }
   })
@@ -442,14 +547,14 @@ test('#448 Taller vuelve a Servicio y arriba al regresar desde otra sección', a
   await page.setViewportSize({ width: 390, height: 844 })
   await enterDemo(page)
   await openShellDestination(page, 'Taller y garantías')
-  await page.locator('.taller-f3').getByRole('button', { name: 'Más acciones', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Ver tablero', exact: true }).click()
-  await expect(page.getByRole('group', { name: 'Ver taller o garantías', exact: true }).getByRole('button', { name: 'Tablero', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const vistas = page.getByRole('group', { name: 'Ver taller o garantías', exact: true })
+  await vistas.getByRole('button', { name: 'Tablero', exact: true }).click()
+  await expect(vistas.getByRole('button', { name: 'Tablero', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.evaluate(() => window.scrollTo(0, 900))
   await openShellDestination(page, 'Inicio')
   await openShellDestination(page, 'Taller y garantías')
   await expect(page.locator('.taller-f3')).toBeVisible()
-  await expect(page.getByRole('group', { name: 'Ver taller o garantías', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Ver taller o garantías', exact: true }).getByRole('button', { name: 'Servicio', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
 })
 
@@ -480,10 +585,15 @@ for (const dark of [false, true]) {
       await page.setViewportSize({ width, height: 900 })
       await openShellDestination(page, 'Configuración')
       const lista = page.getByTestId('config-grupos')
-      await expect(lista.locator('[data-tab-id]')).toHaveCount(7)
+      // Configuración tiene 9 grupos desde la navegación por módulos.
+      await expect(lista.locator('[data-tab-id]')).toHaveCount(9)
       for (const item of await lista.locator('[data-tab-id]').all()) {
         expect((await item.boundingBox()).height).toBeGreaterThanOrEqual(44)
       }
+      // El menú de Configuración no lleva aviso de la demo (ahorra espacio): se mide en Pedidos.
+      await expect(page.getByTestId('demo-aviso')).toHaveCount(0)
+      await openShellDestination(page, 'Pedidos')
+      await esperarAnimaciones(page)
       const aviso = page.getByTestId('demo-aviso')
       const marco = await aviso.boundingBox()
       for (const boton of await aviso.getByRole('button').all()) {

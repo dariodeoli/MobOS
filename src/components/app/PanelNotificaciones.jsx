@@ -1,5 +1,6 @@
 import Icon from '@/components/shared/Icon'
-import { Aviso, Button, EmptyState, Modal, Skeleton } from '@/components/ui'
+import { Aviso, Button, EmptyState, Skeleton } from '@/components/ui'
+import { Modal } from '@/components/shared/popupKit'
 import { CELDA_DATO, CELDA_IDENTIDAD_GRANDE } from '@/components/shared/tabla'
 import { cn } from '@/lib/utils'
 
@@ -10,6 +11,10 @@ const ICONO = {
   COBRO: 'money',
   PEDIDO: 'box',
   APROBACION: 'shield',
+  // Verificación de pagos: PIX, USDT y transferencias que esperan aprobación.
+  PAGO_POR_VERIFICAR: 'bank',
+  PAGO_APROBADO: 'check',
+  PAGO_RECHAZADO: 'alert',
   APROBADA: 'check',
   RECHAZADA: 'alert',
   MENCION: 'megaphone',
@@ -19,6 +24,8 @@ const ICONO = {
   SIN_STOCK: 'alert',
   // #279 (A4) · vender en tránsito: llegó el equipo que estaba apartado.
   TRANSITO: 'truck',
+  // Venta sin stock → quien compra: hay algo vendido esperando la compra.
+  VENTA_SIN_STOCK: 'cart',
 }
 
 function hace(at) {

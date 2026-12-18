@@ -1,9 +1,11 @@
+import { isAppleDeviceProduct } from '../../../lib/apple-device.mjs'
+import { moduloGuard } from '../../../lib/modulos-guard'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../../lib/prisma'
 import { error, json, tenantId } from '../../../lib/http'
-import { requireSession } from '../../../lib/auth'
+import { canAccessAny, requireSession } from '../../../lib/auth'
 import { InventoryUnitStatus, PaymentCurrency, ProductCondition } from '@prisma/client'
-import { INVENTORY_REMOVED, INVENTORY_RESTORED, removalFields, restoreFields } from '../../../lib/inventory'
+import { INVENTORY_REMOVED, INVENTORY_RESTORED, liberarReservasVencidas, removalFields, restoreFields } from '../../../lib/inventory'
 import { normalizarCosto } from '../../../lib/costs'
 import { itemsLista, normalizarInspectionItems, resumenInspection } from '../../../lib/inspection'
 import { LIMITE_MONTO_GENERAL, numeroOpcional } from '../../../lib/montos'
@@ -102,6 +104,9 @@ export async function GET(request: Request) {
     : view === 'active'
       ? { removedAt: null }
       : {}
+  // El selector del POS pide las unidades de un producto: las retenciones de
+  // carrito (y reservas) vencidas se sueltan al leer, con el reloj de Postgres.
+  if (productId) await prisma.$transaction(tx => liberarReservasVencidas(tx, tenant, { productId }))
   const units = await prisma.inventoryUnit.findMany({
     // El `q` normalizado (serialKey) sirve para escanear IMEI/serial, pero borra
     // guiones: un SKU como «E2E-IPHONE15» no matcheaba por `sku`. Se conserva el
@@ -157,6 +162,11 @@ export async function GET(request: Request) {
     }
   }
 
+  // Quién retiene cada unidad reservada y el reloj del servidor (el contador del
+  // POS se calcula con este desfase, no con el reloj del celular).
+  const holderIds = [...new Set(units.filter(unit => unit.status === 'RESERVED' && unit.reservedById).map(unit => unit.reservedById as string))]
+  const holders = holderIds.length ? new Map((await prisma.user.findMany({ where: { tenantId: tenant, id: { in: holderIds } }, select: { id: true, name: true } })).map(user => [user.id, user.name])) : new Map<string, string>()
+  const serverNow = (await prisma.$queryRaw<Array<{ now: string }>>`SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now`)[0].now
   const canSeeCost = await canSeeCostForSession(session)
   // Código interno: solo en la ficha/info interna (nunca en lista de Stock ni etiquetas).
   const unitCodePrefix = resolveUnitCodePrefix(await prisma.tenant.findUnique({ where: { id: tenant }, select: { unitCodePrefix: true, orderPrefix: true, name: true } }))
@@ -168,7 +178,7 @@ export async function GET(request: Request) {
     // #279 (A4): una sola asignación viva por unidad, ya aplanada.
     const { transitAssignments, ...resto } = conVerificacion as typeof conVerificacion & { transitAssignments?: Array<Record<string, unknown>> }
     // Costos, proveedor y monto de consignación solo para administración y gerencia.
-    return redactUnitCosts({ ...resto, internalCode: formatUnitCode(unitCodePrefix, unit.internalSeq), transitAssignment: transitAssignments?.[0] || null }, canSeeCost, canSeeSupplier)
+    return redactUnitCosts({ ...resto, serverNow, reservedBy: unit.status === 'RESERVED' && unit.reservedById ? { id: unit.reservedById, name: holders.get(unit.reservedById) ?? null } : null, internalCode: formatUnitCode(unitCodePrefix, unit.internalSeq), transitAssignment: transitAssignments?.[0] || null }, canSeeCost, canSeeSupplier)
   }))
 }
 
@@ -177,6 +187,7 @@ export async function GET(request: Request) {
 // cantidad. `serial` conserva el flujo individual; `serials` admite lotes de
 // hasta 100 unidades con la misma ficha de recepción.
 export async function POST(request: Request) {
+  const moduloApagado = await moduloGuard(request, 'inventario-unidades'); if (moduloApagado) return moduloApagado
   const tenant = await tenantId(request); const session = await requireSession(request)
   if (!tenant || !session) return error('Falta sesión.', 401)
   if (!['ADMIN', 'GERENTE'].includes(session.user.role)) return error('No autorizado.', 403)
@@ -220,13 +231,16 @@ export async function POST(request: Request) {
 // autorización STOCK_ADJUST aprobada para esa unidad; gerencia y administración
 // siguen operando sin autorización.
 export async function PATCH(request: Request) {
+  const moduloApagado = await moduloGuard(request, 'inventario-unidades'); if (moduloApagado) return moduloApagado
   const tenant = await tenantId(request); const session = await requireSession(request)
   if (!tenant || !session) return error('Falta sesión.', 401)
   let body: any; try { body = await request.json() } catch { return error('JSON inválido.') }
   const id = text(body.id, 128)
   if (!id) return error('Unidad obligatoria.')
   const action = body.action === undefined ? 'adjust' : body.action
-  if (!['adjust', 'details', 'remove', 'restore', 'move', 'inspection'].includes(action)) return error('Acción de inventario inválida.')
+  if (!['adjust', 'details', 'remove', 'restore', 'move', 'inspection', 'variant'].includes(action)) return error('Acción de inventario inválida.')
+  if (action === 'variant' && (!['ADMIN', 'GERENTE'].includes(session.user.role) || !canAccessAny(session.user, ['products:manage']))) return error('No autorizado para editar el catálogo.', 403)
+  if (action === 'variant' && body.variantScope !== 'PRODUCT') return error('Confirmá que la variante cambia el catálogo para todas las unidades.', 400)
   // #240 PhoneCheck: checklist de inspección + grado calculado en el servidor.
   if (action === 'inspection') {
     const inspeccion = body?.inspection
@@ -296,22 +310,38 @@ export async function PATCH(request: Request) {
         await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'INVENTORY_UNIT_MOVED', entity: 'InventoryUnit', entityId: id, metadata: { serial: before.serial, from: before.locationId, to: destino } } })
         return data
       }
-      // Edición de la variante Apple: cambia únicamente los atributos del
-      // producto compartido, nunca inventa stock ni altera unidades vendidas.
-      // Se ejecuta dentro de la misma transacción y deja auditoría explícita.
+      // La variante es parte del catálogo Apple compartido por las unidades.
+      // No toca stock, costos, IMEI, sucursal ni el estado de la unidad.
       if (action === 'variant') {
         if (!['ADMIN', 'GERENTE'].includes(session.user.role)) throw new Error('Solo administración puede editar la variante del catálogo.')
         if (before.status === 'SOLD') throw new Error('Una unidad vendida conserva su variante histórica.')
-        const clean = (value: unknown, max = 120) => value === null || value === undefined || String(value).trim() === '' ? null : String(value).trim().slice(0, max)
-        const product = await tx.product.findFirst({ where: { id: before.productId, tenantId: tenant }, select: { id: true, model: true, capacity: true, color: true } })
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "Product" WHERE id = ${before.productId} AND "tenantId" = ${tenant} FOR UPDATE`)
+        const product = await tx.product.findFirst({ where: { id: before.productId, tenantId: tenant, isActive: true }, select: { id: true, name: true, model: true, capacity: true, color: true, branchId: true, category: true, accessoryCategory: true } })
         if (!product) throw new Error('Producto no encontrado.')
-        const variant = { model: clean(body.model), capacity: clean(body.capacity, 32), color: clean(body.color, 80) }
-        if (!variant.model && !variant.capacity && !variant.color) throw new Error('Completá al menos un dato de la variante.')
+        const userBranchId = session.user.branchId ?? await sucursalEfectiva(session)
+        if ((userBranchId === null && product.branchId !== null) || (userBranchId && product.branchId !== null && product.branchId !== userBranchId)) throw new Error('No autorizado para esa sucursal de catálogo.')
+        if (!isAppleDeviceProduct(product)) throw new Error('La edición de variante sólo está disponible para dispositivos Apple.')
+        const field = (value: unknown, label: string, max: number) => {
+          if (value === undefined) return undefined
+          if (value === null) return null
+          if (typeof value !== 'string') throw new Error(`${label} debe ser texto.`)
+          if (value.trim() === '') return null
+          const clean = String(value).trim()
+          if (clean.length > max) throw new Error(`${label} supera el máximo de ${max} caracteres.`)
+          return clean
+        }
+        const variant = { model: field(body.model, 'El modelo', 80), capacity: field(body.capacity, 'La capacidad', 20), color: field(body.color, 'El color', 60) }
+        if (Object.values(variant).every(value => value === undefined)) throw new Error('No hay cambios de variante.')
+        if (Object.entries(variant).every(([key, value]) => (value === undefined ? product[key as 'model' | 'capacity' | 'color'] : value) === null)) throw new Error('Completá al menos un dato de la variante.')
+        const proposed = { ...product, ...Object.fromEntries(Object.entries(variant).filter(([, value]) => value !== undefined)) }
+        if (!isAppleDeviceProduct(proposed)) throw new Error('El modelo debe seguir identificando un dispositivo Apple; los accesorios se editan desde su catálogo.')
+        const changed = Object.entries(variant).some(([key, value]) => value !== undefined && value !== product[key as 'model' | 'capacity' | 'color'])
+        if (!changed) return tx.inventoryUnit.findUniqueOrThrow({ where: { id } })
         const data = await tx.product.update({ where: { id: product.id }, data: variant })
-        await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'INVENTORY_APPLE_VARIANT_UPDATED', entity: 'Product', entityId: product.id, metadata: { unitId: id, serial: before.serial, before: { model: product.model, capacity: product.capacity, color: product.color }, after: variant } } })
-        const unitAfter = await tx.inventoryUnit.findUnique({ where: { id } })
-        if (!unitAfter) throw new Error('Unidad no encontrada después de actualizar la variante.')
-        return unitAfter
+        await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'INVENTORY_APPLE_VARIANT_UPDATED', entity: 'Product', entityId: product.id, metadata: { variantScope: 'PRODUCT', unitId: id, serial: before.serial, before: { model: product.model, capacity: product.capacity, color: product.color }, after: { model: data.model, capacity: data.capacity, color: data.color } } } })
+        const updatedUnit = await tx.inventoryUnit.findUnique({ where: { id } })
+        if (!updatedUnit) throw new Error('Unidad no encontrada después de actualizar la variante.')
+        return updatedUnit
       }
       if (action === 'remove') {
         if (removed) throw new Error('La unidad ya fue eliminada de forma recuperable.')
@@ -319,7 +349,7 @@ export async function PATCH(request: Request) {
         await changeStock(tx, { tenantId: tenant, productId: before.productId, delta: -1, message: 'El stock cambió mientras se eliminaba la unidad.' })
         // #250 F1: la baja puede dejar el producto bajo el mínimo: se pide solo.
         await revisarMinimoDeStock(tx, { tenantId: tenant, userId: session.user.id, productId: before.productId, branchId: before.branchId })
-        const data = await tx.inventoryUnit.update({ where: { id }, data: { status: 'DEFECTIVE', reservedUntil: null, reservationCustomer: null, reservedById: null, ...removalFields(session.user.id, adjustmentReason) } })
+        const data = await tx.inventoryUnit.update({ where: { id }, data: { status: 'DEFECTIVE', reservedUntil: null, reservationCustomer: null, reservedById: null, reservationKind: null, holdCartId: null, holdDeviceId: null, holdStartedAt: null, ...removalFields(session.user.id, adjustmentReason) } })
         await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: INVENTORY_REMOVED, entity: 'InventoryUnit', entityId: id, metadata: { serial: before.serial, reason: adjustmentReason, statusBefore: before.status, locationId: before.locationId, ...(stockAuthorization ? { authorizationId: stockAuthorization.id } : {}) } } })
         await consumirAutorizacion({ statusAfter: data.status })
         return data
@@ -328,7 +358,7 @@ export async function PATCH(request: Request) {
         if (session.user.role !== 'ADMIN') throw new Error('Solo un administrador general puede restaurar inventario eliminado.')
         if (!removed) throw new Error('La unidad no está en eliminados recuperables.')
         await changeStock(tx, { tenantId: tenant, productId: before.productId, delta: 1, message: 'No se pudo restaurar el stock de la unidad.' })
-        const data = await tx.inventoryUnit.update({ where: { id }, data: { status: 'AVAILABLE', reservedUntil: null, reservationCustomer: null, reservationCustomerId: null, reservedById: null, ...restoreFields() } })
+        const data = await tx.inventoryUnit.update({ where: { id }, data: { status: 'AVAILABLE', reservedUntil: null, reservationCustomer: null, reservationCustomerId: null, reservedById: null, reservationKind: null, holdCartId: null, holdDeviceId: null, holdStartedAt: null, ...restoreFields() } })
         await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: INVENTORY_RESTORED, entity: 'InventoryUnit', entityId: id, metadata: { serial: before.serial, reason: adjustmentReason, restoredTo: 'AVAILABLE', locationId: before.locationId } } })
         return data
       }
@@ -354,7 +384,7 @@ export async function PATCH(request: Request) {
       if (locationId && !(await tx.stockLocation.findFirst({ where: { id: locationId, tenantId: tenant, branchId: before.branchId, isActive: true }, select: { id: true } }))) throw new Error('Ubicación no encontrada para esa sucursal.')
       const requestedStatus = body.status === undefined ? undefined : Object.values(InventoryUnitStatus).includes(body.status) ? body.status : null
       if (requestedStatus === null || requestedStatus === 'RESERVED' || requestedStatus === 'SOLD' || (before.status === 'RESERVED' && requestedStatus !== undefined)) throw new Error('Ese estado se gestiona desde reserva o venta.')
-      const data = await tx.inventoryUnit.update({ where: { id }, data: { ...unitData(body), ...(locationId !== undefined ? { locationId } : {}), ...(requestedStatus !== undefined ? { status: requestedStatus, ...(requestedStatus === 'AVAILABLE' ? { reservedUntil: null, reservationCustomer: null, reservedById: null } : {}) } : {}) } })
+      const data = await tx.inventoryUnit.update({ where: { id }, data: { ...unitData(body), ...(locationId !== undefined ? { locationId } : {}), ...(requestedStatus !== undefined ? { status: requestedStatus, ...(requestedStatus === 'AVAILABLE' ? { reservedUntil: null, reservationCustomer: null, reservedById: null, reservationKind: null, holdCartId: null, holdDeviceId: null, holdStartedAt: null } : {}) } : {}) } })
       await tx.auditLog.create({ data: { tenantId: tenant, userId: session.user.id, action: 'INVENTORY_UNIT_ADJUSTED', entity: 'InventoryUnit', entityId: id, metadata: { serial: before.serial, reason: adjustmentReason, before: { locationId: before.locationId, status: before.status }, after: { locationId: data.locationId, status: data.status }, ...(stockAuthorization ? { authorizationId: stockAuthorization.id } : {}) } } })
       await consumirAutorizacion({ statusAfter: data.status })
       return data

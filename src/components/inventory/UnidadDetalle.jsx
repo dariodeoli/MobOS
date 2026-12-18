@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom'
 import { fechaHora } from '@/utils/fecha'
 import { serialEnmascarado } from '@/utils/serial'
 import { qrDataUrl } from '@/lib/qr'
-import { Aviso, Badge, Button, Input, Label, Modal, MoneyInput, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import { Aviso, Badge, Button, Input, Label, MoneyInput, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import ModeloCatalogoField from '@/components/shared/ModeloCatalogoField'
+import CampoVarianteCatalogo from '@/components/shared/CampoVarianteCatalogo'
+import { Modal } from '@/components/shared/popupKit'
 import VentanaDetalle from '@/components/shared/VentanaDetalle'
 import Icon from '@/components/shared/Icon'
 import { copiarAlPortapapeles } from '@/utils/portapapeles'
@@ -32,8 +35,10 @@ import { colorCondicionUnidad, estadoInventario, etiquetaCondicionUnidad, sinCos
 import { ROTULO_SECCION } from '@/components/shared/tabla'
 import { temaV2Activo } from '@/lib/temaV2'
 import { cn } from '@/lib/utils'
-import { etiquetaEnvio, etiquetaMetodoEnvio, etiquetaNecesidad, etiquetaOrigen } from 'owncoding-ui'
+import { Checkbox, etiquetaEnvio, etiquetaMetodoEnvio, etiquetaNecesidad, etiquetaOrigen } from 'owncoding-ui'
 import { esProductoApple } from '@/lib/appleInventory'
+import { listVentas } from '@/lib/storage'
+import { historiaUnidadDemo, margenUnidadDemo } from '@/lib/demo/historiaStock'
 
 const EVENT_LABEL = { audit: 'Auditoría', transfer: 'Traslado', comment: 'Comentario', sale: 'Venta', imei: 'Consulta IMEI', repair: 'Reparación' }
 // #233: aclaración que acompaña toda conciliación (el panel del proveedor no
@@ -112,6 +117,7 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
   const [compra, setCompra] = useState('')
   const [garantiaMes, setGarantiaMes] = useState('')
   const [ubicacion, setUbicacion] = useState('')
+  const [confirmarCatalogo, setConfirmarCatalogo] = useState(false)
   const [variante, setVariante] = useState({ model: '', capacity: '', color: '' })
   const [guardandoCampo, setGuardandoCampo] = useState(false)
   const [consignador, setConsignador] = useState(unit.consignorName || '')
@@ -134,6 +140,7 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
   // última verificación real del serial alimenta los chips de locks (fuente/hora).
   const [inspeccionOficial, setInspeccionOficial] = useState(unit.inspection || null)
   const [verificacion, setVerificacion] = useState(null)
+  const [margen, setMargen] = useState(null)
   // #278 (F4 de #250): la cadena del Centro de Abastecimiento de esta unidad
   // (necesidad → compra → lote → stock). La API exige `stock:manage`; en demo
   // no aplica y la sección no se muestra.
@@ -168,11 +175,13 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
       const consultasDemo = esDemo ? consultasDemoImei(unit.serial).map(consulta => ({ id: consulta.id, type: 'imei', label: 'Consulta IMEI', createdAt: consulta.requestedAt, user: consulta.verificador ? { id: consulta.verificador.id, name: consulta.verificador.nombre } : null, detail: `${consulta.serviceName} · ${consulta.etiqueta}` })) : []
       const reparacionesDemo = esDemo ? (getDemoServicio().rows || []).filter(fila => String(fila.serial || '').toUpperCase() === String(unit.serial || '').toUpperCase()).map(fila => ({ id: fila.id, type: 'repair', label: `Reparación ${fila.serviceNumber || ''}`.trim(), createdAt: fila.receivedAt || fila.createdAt, user: fila.technicianName ? { id: '', name: fila.technicianName } : null, detail: `${fila.device || 'Equipo'} · ${fila.status}`, costPyg: fila.costPyg, serviceNumber: fila.serviceNumber, status: fila.status, repairsAppliedAt: null })) : []
       // Los eventos del demo usan `at`/`title`; la cronología de la cuenta real usa `createdAt`/`label`.
-      const eventosDemo = esDemo ? (unit.events || []).map(evento => ({ ...evento, label: evento.label || evento.title, createdAt: evento.createdAt || evento.at })) : []
+      // Historia rica del IMEI (compra, ingreso, verificación, reservas, traslados, venta con su pedido real); lo registrado a mano en la pestaña se suma.
+      const eventosDemo = esDemo ? [...historiaUnidadDemo(unit, { ventas: listVentas() }), ...(unit.events || []).filter(evento => evento.type !== 'sale').map(evento => ({ ...evento, label: evento.label || evento.title, createdAt: evento.createdAt || evento.at }))] : []
       const payload = esDemo
         ? { events: [...eventosDemo, ...consultasDemo, ...reparacionesDemo].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()) }
         : await api.get(`/api/inventory-units/${encodeURIComponent(unit.id)}/history`)
       setEvents(payload?.events || [])
+      setMargen(esDemo ? margenUnidadDemo(unit, { ventas: listVentas() }) : (payload?.margen || null))
       // #241 paso 6: la última consulta IMEI guardada del serial (o la del demo)
       // deja los locks reales con su fuente y hora sin repetir la consulta.
       setVerificacion(esDemo ? (consultasDemoImei(unit.serial)[0] || null) : (payload?.verificacion || null))
@@ -237,12 +246,13 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
 
   async function guardarVariante() {
     if (guardandoCampo) return
+    if (!confirmarCatalogo || esDemo) { toast.error('Confirmá el alcance del cambio de catálogo.'); throw new Error('Confirmá el alcance del cambio de catálogo.') }
     setGuardandoCampo(true)
     try {
-      await api.patch('/api/inventory-units', { id: unit.id, action: 'variant', ...variante })
+      await api.patch('/api/inventory-units', { id: unit.id, action: 'variant', variantScope: 'PRODUCT', ...variante })
       toast.success('Variante del catálogo guardada y auditada.')
       onChanged?.()
-    } catch (cause) { toast.error(cause?.message || 'No se pudo guardar la variante.') } finally { setGuardandoCampo(false) }
+    } catch (cause) { toast.error(cause?.message || 'No se pudo guardar la variante.'); throw cause } finally { setGuardandoCampo(false) }
   }
 
   async function cambiarMonedaCosto(moneda) {
@@ -314,10 +324,9 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
     event.preventDefault()
     // #233/#219: en la demo los seriales son ficticios (AUR…, 16 caracteres);
     // en la cuenta real el IMEI es de 15 dígitos.
-    const validacionDemo = esDemo ? validarImeiDemo(consultasImei) : null
-    if (esDemo && !validacionDemo.ok) { setConsultaError(validacionDemo.error); return }
-    const imei = esDemo ? validacionDemo.imei : consultasImei.replace(/\D/g, '')
-    if (!esDemo && imei.length !== 15) { setConsultaError('Ingresá el IMEI completo de 15 dígitos.'); return }
+    const validacion = esDemo ? validarImeiDemo(consultasImei) : validarImeiConsulta(consultasImei)
+    if (!validacion.ok) { setConsultaError(validacion.error); return }
+    const imei = validacion.imei
     setConsultaBusy(true); setConsultaError('')
     try {
       const filas = esDemo ? consultasDemoImei(imei) : await api.get(`/api/imei?imei=${encodeURIComponent(imei)}`).then(datos => datos?.consultas || [])
@@ -536,10 +545,10 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
             {/* Datos: grilla densa de 2–3 columnas con edición por campo */}
             <TarjetaFicha titulo="Ficha del equipo">
               <div className="grid grid-cols-2 gap-x-4 gap-y-3 xl:grid-cols-3">
-                {esProductoApple(unit.product || {}) && <CampoFicha etiqueta="Variante Apple" ayuda="Modelo, capacidad y color se comparten con el catálogo. Editar no altera stock ni historial." puedeEditar={canManage && unit.status !== 'SOLD'} guardando={guardandoCampo} testId="unidad-variante-apple"
-                  onAbrir={() => setVariante({ model: unit.product?.model || unit.product?.name || '', capacity: unit.product?.capacity || '', color: unit.product?.color || '' })}
+                {esProductoApple(unit.product || {}) && <CampoFicha etiqueta="Variante Apple" ayuda="Modelo, capacidad y color se comparten con el catálogo. Editar no altera stock ni historial." puedeEditar={!esDemo && canManage && unit.status !== 'SOLD'} guardando={guardandoCampo} testId="unidad-variante-apple"
+                  onAbrir={() => { setConfirmarCatalogo(false); setVariante({ model: unit.product?.model || unit.product?.name || '', capacity: unit.product?.capacity || '', color: unit.product?.color || '' }) }}
                   onGuardar={guardarVariante}
-                  editor={<div className="grid gap-2 sm:grid-cols-3"><Input aria-label="Modelo Apple" value={variante.model} onChange={event => setVariante(actual => ({ ...actual, model: event.target.value }))} placeholder="iPhone 15 Pro" /><Input aria-label="Capacidad Apple" value={variante.capacity} onChange={event => setVariante(actual => ({ ...actual, capacity: event.target.value }))} placeholder="256GB" /><Input aria-label="Color Apple" value={variante.color} onChange={event => setVariante(actual => ({ ...actual, color: event.target.value }))} placeholder="Negro" /></div>}>
+                  editor={<div className="space-y-2"><p className="text-xs text-warn">Este cambio actualiza el catálogo de todas las unidades de este producto. No cambia IMEI, estado, stock ni comprobantes ya emitidos.</p><Checkbox label="Confirmo actualizar el catálogo para todas las unidades de este producto" checked={confirmarCatalogo} onChange={event => setConfirmarCatalogo(event.target.checked)} /><div className="grid gap-2 sm:grid-cols-3"><ModeloCatalogoField id="unidad-variante-modelo" ariaLabel="Modelo Apple" testId="unidad-variante-modelo" value={variante.model} onChange={model => setVariante(actual => ({ ...actual, model }))} placeholder="iPhone 15 Pro" /><CampoVarianteCatalogo campo="capacidad" ariaLabel="Capacidad Apple" modelo={variante.model} value={variante.capacity} onChange={capacity => setVariante(actual => ({ ...actual, capacity }))} placeholder="256GB" /><CampoVarianteCatalogo campo="color" ariaLabel="Color Apple" modelo={variante.model} value={variante.color} onChange={color => setVariante(actual => ({ ...actual, color }))} placeholder="Negro" /></div></div>}>
                   <span className="font-semibold">{[unit.product?.model, unit.product?.capacity, unit.product?.color].filter(Boolean).join(' · ') || unit.product?.name || 'Sin variante'}</span>
                 </CampoFicha>}
                 <CampoFicha etiqueta="Batería" ayuda="Salud de la batería informada al recibir la unidad y ciclos de carga" puedeEditar={canManage} guardando={guardandoCampo} testId="unidad-bateria"
@@ -858,6 +867,13 @@ export default function UnidadDetalle({ unit, busy, canManage, locations = [], o
                 </div>
               </form>
               {error && <Aviso tono="error" className="mt-3">{error}</Aviso>}
+              {margen && (
+                <dl className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-ink-600 bg-ink-800 p-3 text-xs sm:grid-cols-3" data-testid="unidad-margen">
+                  <div><dt className="text-mute">Costo</dt><dd className="font-semibold tabular-nums">{montoTexto(margen.costPyg)}</dd></div>
+                  <div><dt className="text-mute">Vendida{margen.pedido ? ` en ${margen.pedido}` : ''}</dt><dd className="font-semibold tabular-nums">{montoTexto(margen.ventaPyg)}</dd></div>
+                  <div><dt className="text-mute">Margen</dt><dd className={cn('font-semibold tabular-nums', margen.margenPyg < 0 ? 'text-bad' : 'text-ok')}>{montoTexto(margen.margenPyg)}</dd></div>
+                </dl>
+              )}
               {loading && <div className="mt-4 space-y-2"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>}
               {!loading && <div className="mt-4 space-y-4">
                 {events.map((event, index) => <article key={event.id || index} className="flex gap-3">

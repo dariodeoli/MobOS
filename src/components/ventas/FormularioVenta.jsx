@@ -1,6 +1,8 @@
 import '../control/inicioPosF2.css'
 import './posCobro.css'
 import './posUnaPantalla.css'
+import './posRediseno.css'
+import './posVender.css'
 import CheckAnimado from '@/components/shared/CheckAnimado'
 import { cloneElement, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -26,7 +28,8 @@ import { encolarVenta } from '@/lib/offline/ventas'
 import { preferenciaPos, recordarPos } from '@/lib/preferenciasPos'
 import { listarBorradoresDemo, guardarBorradorDemo, borrarBorradorDemo, marcarBorradorRetomadoDemo } from '@/lib/borradoresDemo'
 import { descartarPreCliente } from '@/lib/preClientes'
-import { checkoutName, checkoutBillingPayload, restoreBillingIdentity } from '@/lib/checkoutIdentity'
+import { checkoutVisibleName, checkoutBillingPayload, restoreBillingIdentity } from '@/lib/checkoutIdentity'
+import { customerIdentityPayload } from '@/lib/customerIdentity'
 import { codigoPedido } from '@/utils/pedido'
 import { esErrorDeRed } from '@/lib/offline/queue'
 import { fechaClave, num, gs } from '@/utils/calculos'
@@ -35,7 +38,10 @@ import { mensajeMontosFueraDeRango, montosFueraDeRango } from '@/utils/limitesVe
 import { allocateCheckout } from '@/utils/checkout'
 import { tradeInDraftPayment } from '@/utils/tradeInCheckout'
 import { validateDemoPromotionItems, recordDemoPromotionUsage } from '@/lib/demoPromotions'
+import { useModulos } from '@/lib/useModulos'
 import { guardarClienteDemo, listarClientesDemo, registrarPedidoDemoDeVenta } from '@/lib/demoClientes'
+import { enviarYAvisarCorreoDemo } from '@/lib/demoCorreo'
+import { itemsParaCorreoDemo, payloadCorreoDemo } from '@/lib/demoCorreoRequest'
 import { evaluarCredito, preguntaEntregaAplica } from '@/lib/credito'
 import { autorizacionCreditoDemo, evaluarCreditoDemo } from '@/lib/demoCreditoStore'
 import EntregaPregunta from './venta/EntregaPregunta'
@@ -46,23 +52,17 @@ import { alInvalidarSnapshots } from '@/lib/offline/snapshot'
 import { useRepartidores } from '@/hooks/useRepartidores'
 import { agruparProductos } from '@/utils/colores'
 import { pedidoPosDemo } from '@/lib/demo/pedidoPos.js'
-import {
-  Aviso,
-  Button,
-  Card,
-  ConfirmDialog,
-  EmptyState,
-  Input,
-  Label,
-  Modal,
-  useToast,
-} from '@/components/ui'
+import { Aviso, Button, EmptyState, Input, Label, Nota, useToast } from '@/components/ui'
+import { ConfirmDialog, Modal } from '@/components/shared/popupKit'
 import Icon from '@/components/shared/Icon'
+import Popup from '@/components/shared/Popup'
 import BarraModulo from '@/components/shared/BarraModulo'
 import { parsePercent } from '@/components/shared/PercentField'
 import { getPaymentAccounts } from '@/lib/paymentAccounts'
+import { archivosPorFila, comprobantesFaltantes, emparejarComprobantes, mensajeSinConexion, puedeEncolarVenta, sinComprobantes, subirComprobantes, textoComprobantesFallidos, textoFaltaComprobante } from '@/lib/comprobantePos'
+import { usePoliticaVerificacion } from '@/lib/politicaVerificacion'
 import { validateDemoTradeIns, recordDemoTradeIns } from '@/lib/tradeInPipeline'
-import { accountPayment, pagosSinVuelto, vueltoEfectivoExtranjero } from '@/utils/pagoCuenta'
+import { accountPayment, cambiarCuentaPago, pagosSinVuelto, updateAccountPayment, vueltoEfectivoExtranjero } from '@/utils/pagoCuenta'
 import ComprobantePreview from '@/components/shared/ComprobantePreview'
 import ColaOffline from './ColaOffline'
 import GiftCardsPos from './venta/GiftCardsPos'
@@ -71,12 +71,14 @@ import { puedeCanjearGiftCard } from '@/lib/validacionGlobal'
 import { whatsappTrackingLink } from './PagosPedido'
 import { telefonoValido, MENSAJE_TELEFONO, whatsappUrl } from '@/utils/telefono'
 import SerialUnitPicker from '@/components/inventory/SerialUnitPicker'
+import { RetencionContext, usePosRetencion } from './usePosRetencion'
 import PasoProductos, { PosCustomer } from './venta/PasoProductos'
 import { usePosCatalogoServidor } from '@/hooks/usePosCatalogoServidor'
 import { categoriaAccesorioDe } from '@/lib/categoriasAccesorio'
 import { subirFotosPendientes } from '@/components/productos/GaleriaFotosProducto'
 import PasoCarrito from './venta/PasoCarrito'
 import PasoCobro from './venta/PasoCobro'
+import LineasSoloLectura from './venta/LineasSoloLectura'
 import { orderDetailPath } from '@/lib/orderDetailNavigation'
 import { CELDA_IDENTIDAD_GRANDE } from '@/components/shared/tabla'
 import { PIE_ACCIONES_REVERSO } from '@/components/shared/formulario'
@@ -85,6 +87,7 @@ import { AccionesInicio, BarraCarrito } from './movil/InicioMovil'
 import { HojaCarrito, HojaCliente, HojaEnvio, HojaExito, HojaNota, HojaSinStock } from './movil/HojasMovil'
 import CobroMovil from './movil/CobroMovil'
 import { pagoDeMedio, vueltoDePagos } from './movil/posMovil'
+import { recordarCuentaReciente } from '@/utils/cobroMedios'
 import { CONSULTA_MOVIL, etiquetaConfirmar } from './movil/posMovil'
 import { isNativeIOS } from '@/lib/plataforma'
 import { compartirNativo } from '@/lib/nativo/compartir'
@@ -331,9 +334,11 @@ function useDivisorPos(layoutRef, clave) {
   }
   const limitar = (v) => Math.min(LIMITE_DIVISOR[1], Math.max(LIMITE_DIVISOR[0], v))
   const desdePuntero = (e) => {
-    const r = layoutRef.current?.getBoundingClientRect()
+    const layout = layoutRef.current
+    const r = layout?.getBoundingClientRect()
     if (!r) return null
-    return limitar(Number(((e.clientX - r.left - 8) / (r.width - 16)).toFixed(3)))
+    const gap = Number.parseFloat(window.getComputedStyle(layout).columnGap) || 12
+    return limitar(Number(((e.clientX - r.left - gap / 2) / (r.width - gap)).toFixed(3)))
   }
   const props = {
     onPointerDown: (e) => { e.currentTarget.setPointerCapture?.(e.pointerId); e.preventDefault() },
@@ -343,12 +348,27 @@ function useDivisorPos(layoutRef, clave) {
     onKeyDown: (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       e.preventDefault()
-      const base = izq ?? (window.innerWidth >= 1280 ? 0.5 : 0.55)
+      // Sin ajuste previo el ticket mide fijo: se parte del reparto real.
+      const layout = layoutRef.current
+      const izqReal = layout?.querySelector('.pos-col-izq')?.getBoundingClientRect().width
+      const gap = layout ? Number.parseFloat(window.getComputedStyle(layout).columnGap) || 12 : 12
+      const base = izq ?? (izqReal && layout ? Number((izqReal / (layout.getBoundingClientRect().width - gap)).toFixed(3)) : (window.innerWidth >= 1280 ? 0.5 : 0.55))
       const v = limitar(Number((base + (e.key === 'ArrowLeft' ? -0.02 : 0.02)).toFixed(3)))
       setIzq(v); guardar(v)
     },
   }
   return { izq, props }
+}
+
+// Demo: el comprobante queda en el pedido como miniatura local (nada sale del navegador).
+async function comprobanteDemo(archivo) {
+  const demoUrl = archivo.demoUrl || await new Promise((resolve, reject) => {
+    const lector = new FileReader()
+    lector.onload = () => resolve(lector.result)
+    lector.onerror = () => reject(new Error('No se pudo leer el comprobante.'))
+    lector.readAsDataURL(archivo)
+  })
+  return { id: crypto.randomUUID(), fileName: archivo.name, mimeType: archivo.type, sizeBytes: archivo.size, createdAt: new Date().toISOString(), demoUrl }
 }
 
 export default function FormularioVenta({
@@ -361,11 +381,23 @@ export default function FormularioVenta({
   onIr,
 }) {
   const { sesion, esDemo, empresa, sucursal } = useSesion()
+  // Módulo «Venta sin stock»: apagado, el POS no ofrece vender sin stock ni sin IMEI (sobre pedido).
+  const { activo: moduloOn } = useModulos()
+  const ventaSinStock = moduloOn('venta-sin-stock')
+  // Mayoristas apagado: el POS no aplica ni muestra precio mayorista (el servidor tampoco).
+  const mayoristas = moduloOn('mayoristas')
   const navigate = useNavigate()
   const layoutRef = useRef(null)
   useAlturaPos(layoutRef)
   // «Listo, ir a cobrar»: el carrito se resume y el cobro gana la altura.
   const [modoCobro, setModoCobro] = useState(false)
+  // Al entrar o salir del cobro cambia lo que hay bajo la grilla (resumen del
+  // día): se vuelve a medir el alto de la pantalla.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const marco = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    return () => cancelAnimationFrame(marco)
+  }, [modoCobro])
   const divisor = useDivisorPos(layoutRef, `mobos:pos-divisor:${contextoActual().userId || 'anon'}`)
   // POS en celular (#429): <768 px cambia solo la presentación (acciones,
   // barra del carrito y hojas). Es la misma venta: el estado, el guardado y
@@ -490,6 +522,24 @@ export default function FormularioVenta({
   const [errorSuspendidas, setErrorSuspendidas] = useState('')
   // #309: menú «Más» del encabezado (cierra al elegir una herramienta).
   const toast = useToast()
+  // Medios que la empresa marca «verificar»: piden el comprobante en el mismo cobro.
+  const politicaVerificacion = usePoliticaVerificacion()
+  // Retención de IMEI del carrito (apartado de 5 min con latido): vive mientras la línea tiene un
+  // IMEI elegido; se libera al quitar/vaciar/suspender/cambiar de sucursal y se convierte al vender.
+  const retencion = usePosRetencion({
+    items,
+    empresaId: contextoActual().empresaId,
+    sucursalId: contextoActual().sucursalId,
+    usuarioId: contextoActual().userId,
+    esDemo,
+    // Al retomar una venta (o abrir el POS con un carrito guardado) el IMEI pudo ocuparlo otro vendedor.
+    onConflicto: (serial, mensaje) => {
+      setItems(arr => arr.map(it => ((it.serials || []).includes(serial) ? { ...it, serials: it.serials.filter(value => value !== serial), reservado: false } : it)))
+      toast.info('Ese IMEI ya no está disponible, elegí otro', mensaje)
+    },
+    onVencio: () => toast.info('El apartado venció', 'Tocá «Renovar» en la línea para volver a apartar el equipo.'),
+  })
+  const puedeLiberarAjenas = !esDemo && (Boolean(sesion?.esPropietario) || ['ADMIN', 'GERENTE', 'dueno'].includes(sesion?.rol))
   // Delivery propio (#461): repartidores asignables; solo se piden con «Delivery» elegido.
   const repartidores = useRepartidores({ activo: f.entrega === 'Delivery', esDemo })
   // #308: familia con más de una variante esperando elección explícita.
@@ -516,6 +566,8 @@ export default function FormularioVenta({
   const [avisoEnlaceDemo, setAvisoEnlaceDemo] = useState(null)
   // Gift cards (#280): emisión/consulta desde el POS y canje dentro del cobro.
   const [giftCardsOpen, setGiftCardsOpen] = useState(false)
+  const [detallesAbierto, setDetallesAbierto] = useState(false)
+  const [confirmarNueva, setConfirmarNueva] = useState(false)
 
   // Un pago que entra por otro camino (canje borrador, venta recuperada) apaga
   // «Paga al recibir»: nunca quedan pagos ocultos.
@@ -613,7 +665,8 @@ export default function FormularioVenta({
       items,
       customer,
       descuento,
-      pagos,
+      // El archivo del comprobante vive solo en memoria: nunca se guarda en el borrador.
+      pagos: sinComprobantes(pagos),
       entrega: f.entrega,
       montoDelivery: f.montoDelivery,
       observacion: f.observacion,
@@ -645,7 +698,6 @@ export default function FormularioVenta({
   }, [items.length])
   // Combos activos de la tienda para agregarlos como varias líneas de una vez.
   useEffect(() => {
-    if (esDemo) { setCombos([]); return }
     resources.combos.list().then(setCombos).catch(() => setCombos([]))
   }, [esDemo])
 
@@ -677,8 +729,10 @@ export default function FormularioVenta({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imeiPara, sucursal?.id])
 
+  // En la demo `priceLists.pricing` resuelve con las listas locales: el ticket
+  // cobra el mismo precio que muestra el mosaico del catálogo.
   async function resolverPrecio(productoId, quantity) {
-    if (esDemo || !productoId) return null
+    if (!productoId) return null
     const clienteId = customer?.id || ''
     const clave = `${clienteId}:${productoId}:${quantity}`
     if (preciosCache.current.has(clave)) return preciosCache.current.get(clave)
@@ -694,6 +748,25 @@ export default function FormularioVenta({
       return null
     }
   }
+
+  // Display-only quote for one unit. Never seed the cart cache or change sale lines.
+  const resolverPreciosCatalogo = useCallback(async productIds => {
+    const ids = [...new Set(productIds)].filter(Boolean)
+    const clienteId = customer?.id || ''
+    const params = { quantity: '1', ...(clienteId ? { customerId: clienteId } : {}) }
+    const prices = {}
+    if (esDemo) {
+      for (const productId of ids) prices[productId] = await resources.priceLists.pricing({ ...params, productId })
+    } else {
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const response = await resources.priceLists.pricing({ ...params, productIds: ids.slice(offset, offset + 100).join(',') })
+        if (!response || typeof response.prices !== 'object' || !response.prices) throw new Error('Precio no disponible')
+        for (const id of ids.slice(offset, offset + 100)) if (response.prices[id]) prices[id] = { ...response.prices[id], priceList: response.priceList ?? null }
+      }
+    }
+    return prices
+  }, [customer?.id, esDemo])
+  const contextoPreciosCatalogo = `${empresa?.id || ''}:${sucursal?.id || ''}:${customer?.id || ''}`
 
   // Aplica el precio resuelto por el servidor salvo que la fila tenga precio
   // manual o un cupón (el cupón ya viene cotizado por el servidor).
@@ -721,7 +794,6 @@ export default function FormularioVenta({
   // filas sin precio manual, cupón ni combo. Corre también al montar para
   // refrescar un carrito restaurado.
   useEffect(() => {
-    if (esDemo) return
     if (clientePreciosRef.current === (customer?.id || '')) return
     clientePreciosRef.current = customer?.id || ''
     preciosCache.current.clear()
@@ -737,7 +809,7 @@ export default function FormularioVenta({
     if (!producto) return undefined
     const info = preciosCache.current.get(`${customer?.id || ''}:${id}:${quantity}`)
     if (info) return Number(info.unitPricePygFallback ?? info.unitPricePyg) || 0
-    if (customer?.pricingTier === 'WHOLESALE' && Number(producto.wholesalePricePyg) > 0) return Number(producto.wholesalePricePyg)
+    if (mayoristas && customer?.pricingTier === 'WHOLESALE' && Number(producto.wholesalePricePyg) > 0) return Number(producto.wholesalePricePyg)
     return Number(producto.precioVenta) || 0
   }
   // Venta bajo lista: diferencia acumulada entre el precio de lista y el precio
@@ -796,7 +868,7 @@ export default function FormularioVenta({
   // Precio con el que entra un producto a la venta: mayorista si el cliente lo es.
   function precioDe(producto) {
     if (!producto) return 0
-    if (customer?.pricingTier === 'WHOLESALE' && Number(producto.wholesalePricePyg) > 0) {
+    if (mayoristas && customer?.pricingTier === 'WHOLESALE' && Number(producto.wholesalePricePyg) > 0) {
       return Number(producto.wholesalePricePyg)
     }
     return Number(producto.precioVenta) || 0
@@ -929,14 +1001,17 @@ export default function FormularioVenta({
   // #263: se puede vender sin cliente → «Cliente ocasional»; el botón nunca se
   // deshabilita en silencio: los motivos se listan debajo.
   const clienteEfectivo = String(f.cliente ?? '').trim() || 'Cliente ocasional'
+  // Medios «a verificar» sin comprobante (si la empresa lo exige): el cobro no se confirma.
+  const faltaComprobante = usaCuentas ? comprobantesFaltantes(politicaVerificacion, pagos, cuentas) : []
   const motivosBloqueo = [
     !sesion?.vendedorId && 'Ingresá con tu PIN para vender.',
     accesoStockInvalidado && 'Verificá el acceso al stock antes de continuar.',
     cantTotal === 0 && 'Agregá al menos un producto.',
     excedePagos && 'Los pagos superan el total de la venta.',
     gsNum(descuento) > subtotal && 'El descuento supera el subtotal.',
+    faltaComprobante.length > 0 && textoFaltaComprobante(faltaComprobante),
   ].filter(Boolean)
-  const valido = !accesoStockInvalidado && sesion?.vendedorId && cantTotal > 0 && !excedePagos && gsNum(descuento) <= subtotal
+  const valido = !accesoStockInvalidado && sesion?.vendedorId && cantTotal > 0 && !excedePagos && gsNum(descuento) <= subtotal && faltaComprobante.length === 0
 
   // Informa al contenedor lo que lleva esta compra, para pintarlo en la barra
   // compacta de pantallas angostas. Cada línea viaja con su subtotal ya
@@ -1064,6 +1139,26 @@ export default function FormularioVenta({
     document.getElementById('pos-resumen-venta')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  // Venta rápida: después de confirmar el cliente, la siguiente acción es
+  // buscar/agregar productos. Mantener el foco acá evita que Enter termine
+  // enviando el formulario completo por accidente.
+  const enfocarBusquedaProducto = useCallback(() => {
+    if (esMovilRef.current) return
+    window.requestAnimationFrame(() => {
+      const campo = document.querySelector('#pos-busqueda-producto input')
+      campo?.focus()
+      campo?.select?.()
+    })
+  }, [])
+
+  const irACobrarRapido = useCallback(() => {
+    if (!items.length) return
+    setModoCobro(true)
+    window.requestAnimationFrame(() => {
+      document.querySelector('[data-testid="pos-cobro"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }, [items.length])
+
   async function guardar(e) {
     e.preventDefault()
     if (guardando || guardadoEnCurso.current || guardadoIncompleto || accesoStockInvalidado) return
@@ -1105,6 +1200,8 @@ export default function FormularioVenta({
     const sinRed = typeof navigator !== 'undefined' && navigator.onLine === false
     let lineas
     let payments
+    // Un archivo (o null) por pago, solo de los medios «a verificar»: se sube después de crear la venta.
+    let archivosComprobante = []
     try {
       // #148 §9: los importes viven en columnas de 32 bits. Los campos ya acotan
       // el tope real y lo marcan (MoneyInput), pero el guardado seguía de largo
@@ -1245,6 +1342,14 @@ export default function FormularioVenta({
                 ? { reference: [p.medioPago, p.cuenta].filter(Boolean).join(' · ') }
                 : {}),
             }))
+      // Comprobante en el mismo cobro: sin él (si la empresa lo exige) no se confirma, y sin
+      // conexión no se encola (el archivo se perdería): se pide la conexión y el carrito queda.
+      if (usaCuentas) {
+        const faltan = comprobantesFaltantes(politicaVerificacion, pagosParaServidor, cuentas)
+        if (faltan.length) throw new Error(textoFaltaComprobante(faltan))
+        archivosComprobante = archivosPorFila(politicaVerificacion, pagosParaServidor, cuentas)
+        if (sinRed && archivosComprobante.some(Boolean)) throw new Error(mensajeSinConexion(archivosComprobante))
+      }
       if (esDemo)
         payments = payments.map(p => {
           const account = cuentas.find(a => a.id === p.accountId)
@@ -1261,6 +1366,14 @@ export default function FormularioVenta({
               : {}),
           }
         })
+      // Demo: el cobro por transferencia/PIX/USDT con comprobante queda «Pendiente de
+      // verificación» y el pedido muestra la miniatura (todo en el navegador).
+      if (esDemo && archivosComprobante.some(Boolean))
+        payments = await Promise.all(payments.map(async (pago, indice) => (
+          archivosComprobante[indice]
+            ? { ...pago, status: 'PENDING', pendingReason: 'VERIFICACION', proofs: [await comprobanteDemo(archivosComprobante[indice])] }
+            : pago
+        )))
       // Solo se exige stock a las líneas que no van marcadas «sobre pedido» y a
       // las no serializadas (#148 §11): las marcadas se crean como pedido sin
       // descontar existencia y las serializadas las gobierna el selector de
@@ -1323,19 +1436,21 @@ export default function FormularioVenta({
                   customerId: customer.id,
                   // Contacto corregido en el POS: viaja para persistirlo en la
                   // ficha (el correo dejaba de guardarse al editar y vender).
-                  ...(customer.email?.trim() || customer.phone?.trim()
+                  ...(customer.email?.trim() || customer.phone?.trim() || Object.keys(customerIdentityPayload(customer)).length
                     ? {
                         customer: {
                           ...(customer.email?.trim() ? { email: customer.email.trim() } : {}),
                           ...(customer.phone?.trim() ? { phone: customer.phone.trim() } : {}),
+                          ...customerIdentityPayload(customer),
                         },
                       }
                     : {}),
                 }
               : {
                   customer: {
-                    // El nombre fiscal aceptado se envía exacto, sin cambiar su orden.
-                    name: checkoutName(customer, clienteEfectivo),
+                    // El nombre visible de mostrador viaja separado de la identidad fiscal exacta.
+                    name: checkoutVisibleName(customer, clienteEfectivo),
+                    ...customerIdentityPayload(customer),
                     ...(customer.phone?.trim() ? { phone: customer.phone.trim() } : {}),
                     ...(customer.countryCode ? { countryCode: customer.countryCode } : {}),
                     ...(customer.email?.trim() ? { email: customer.email.trim() } : {}),
@@ -1399,6 +1514,21 @@ export default function FormularioVenta({
           throw new Error(order?.error || 'No se recibió confirmación de la orden.')
         ventaPersistida = true
         completedOrder = order
+        // Comprobantes del cobro: uno por pago, al endpoint privado del pedido. Si algo falla la
+        // venta ya está guardada: se avisa y se sube desde el pedido (el reintento no duplica).
+        if (archivosComprobante.some(Boolean)) {
+          const pares = emparejarComprobantes(payments, archivosComprobante, order.payments)
+          const { fallidos } = await subirComprobantes({
+            pares,
+            subir: (paymentId, archivo) => {
+              const cuerpo = new FormData()
+              cuerpo.append('file', archivo)
+              return api.post(`/api/payments/${encodeURIComponent(paymentId)}/proofs`, cuerpo)
+            },
+            esperar: (intento) => new Promise(resolve => setTimeout(resolve, 600 * (intento + 1))),
+          })
+          if (fallidos.length) toast.error('Venta guardada, comprobante pendiente', textoComprobantesFallidos(fallidos))
+        }
         if (f.entrega === 'Encomienda') recordarEmpresa(f.encEmpresa)
         // Repartidor elegido en el POS: queda asignado al pedido. Si falla no se pierde la
         // venta: se avisa y se asigna después desde Entregas.
@@ -1421,7 +1551,7 @@ export default function FormularioVenta({
               c =>
                 String(c.name || '').toLowerCase() === String(customer.name || '').trim().toLowerCase() &&
                 (!customer.phone || c.phone === customer.phone),
-            ) || { ...customer, name: typeof customer.nameOfficial === 'string' ? customer.nameOfficial : customer.name.trim(), id: crypto.randomUUID() }
+            ) || { ...customer, name: typeof customer.nameOfficial === 'string' && customer.tipoRuc !== 'persona' ? customer.nameOfficial : customer.name.trim(), id: crypto.randomUUID() }
         // Gift cards demo (#280): se valida el saldo antes de crear la venta y
         // el canje se aplica al store local con la misma forma que el backend.
         const canjesGiftCard = payments.filter(p => p.method === 'GIFT_CARD')
@@ -1457,6 +1587,7 @@ export default function FormularioVenta({
           cliente: String(f.cliente ?? '').trim(),
           clienteId: clienteDemo.id,
           clienteTelefono: clienteDemo.phone,
+          clienteEmail: clienteDemo.email || customer.email || '',
           clienteDireccion: clienteDemo.address,
           fecha: fechaVenta,
           medioPago: f.medioPago,
@@ -1525,6 +1656,19 @@ export default function FormularioVenta({
           throw new Error(result?.error || 'No se pudo registrar el canje demo.')
         recordDemoPromotionUsage(orderItems, productos, gsNum(descuento))
         completedOrder = order
+        // Correo real de la demo (comprobante) si el cliente tiene correo propio: el
+        // envío no frena la venta y, apagado o sin red, la demo sigue igual.
+        const correoCliente = String(clienteDemo.email || customer.email || '').trim()
+        if (correoCliente) {
+          void enviarYAvisarCorreoDemo(toast, payloadCorreoDemo({
+            kind: 'receipt',
+            numero: numeroPedidoDemo,
+            email: correoCliente,
+            cliente: String(clienteDemo.name || customer.name || f.cliente || '').trim(),
+            items: itemsParaCorreoDemo(orderItems, { envio: montoDeliveryEfectivo }),
+            descuento: lista.reduce((suma, it) => suma + descuentoItem(it), 0) + gsNum(descuento),
+          }))
+        }
       }
 
       recordarUltimo(ULTIMO_VENDEDOR, f.vendedorId)
@@ -1533,6 +1677,8 @@ export default function FormularioVenta({
       // La ficha ya existe (o la creó la venta): el borrador del RUC sobra.
       if (customer.document) descartarPreCliente(empresaId, customer.document)
       borrarCarrito(empresaId, sucursalId, userId)
+      // El servidor ya convirtió los IMEI apartados en la venta: solo se olvida el carrito.
+      retencion.olvidar()
       setCustomer({ ...CLIENTE_VACIO })
       setItems([])
       setDescuento('')
@@ -1572,7 +1718,7 @@ export default function FormularioVenta({
       // Sin conexión (o se cortó justo al enviar): la venta no se pierde. Queda
       // en la cola local con la misma Idempotency-Key y se reintenta al
       // reconectar; el backend la recibe con `offline` y la marca para revisión.
-      if (!esDemo && payloadParaCola && esErrorDeRed(error)) {
+      if (!esDemo && payloadParaCola && esErrorDeRed(error) && puedeEncolarVenta(archivosComprobante)) {
         try {
           const item = await encolarVenta({
             // El PIN de un gerente y el «Autorizo yo» nunca se guardan en la cola local: la venta a crédito sobre el límite se sincroniza retenida, pendiente de autorización.
@@ -1584,6 +1730,8 @@ export default function FormularioVenta({
           idempotencyKeyRef.current = null
           const { empresaId, sucursalId, userId } = contextoActual()
           borrarCarrito(empresaId, sucursalId, userId)
+          // Venta en cola sin conexión: los IMEI no se sueltan (la venta de este mismo vendedor los convierte al sincronizar).
+          retencion.olvidar()
           setCustomer({ ...CLIENTE_VACIO })
           setItems([])
           setDescuento('')
@@ -1606,10 +1754,14 @@ export default function FormularioVenta({
         }
       }
       if (ventaPersistida) setGuardadoIncompleto(true)
+      // Se cortó la conexión con comprobantes adjuntos: no se encola (el archivo se perdería); se reintenta con la misma clave.
+      const cortadaConComprobantes = !esDemo && !ventaPersistida && esErrorDeRed(error) && !puedeEncolarVenta(archivosComprobante)
       setErrorVenta(
         ventaPersistida
           ? `La venta se guardó, pero quedó un paso incompleto: ${error?.message || 'error al finalizar'}. Revisá el registro antes de volver a vender; se bloqueó el reintento para evitar duplicados.`
-          : error?.message || 'No se pudo guardar la venta. Tu carrito sigue disponible.',
+          : cortadaConComprobantes
+            ? mensajeSinConexion(archivosComprobante)
+            : error?.message || 'No se pudo guardar la venta. Tu carrito sigue disponible.',
       )
     } finally {
       setGuardando(false)
@@ -1636,6 +1788,22 @@ export default function FormularioVenta({
           : { ...PAGO_VACIO, accountId: '', originalAmount: prefill.monto > 0 ? String(Math.round(prefill.monto)) : '', exchangeRatePyg: '' })
         : { ...PAGO_VACIO, monto: prefill.monto ? String(prefill.monto) : pendiente > 0 ? String(pendiente) : '' },
     ])
+  }
+
+  // Tarjetas de medio del cobro («Efectivo», «Transferencia»…): un toque agrega
+  // un pago por lo que falta. Con la cuenta ya elegida (una sola del medio) la
+  // fila sale completa con la misma regla de `cambiarCuentaPago` que usa el
+  // selector; si el medio tiene varias cuentas, la fila pide la cuenta.
+  function agregarPagoDeMedio({ cuenta = null, medio = '' } = {}) {
+    if (!cuentas || !usaCuentas || totalGeneral <= 0) return
+    const base = { ...PAGO_VACIO, accountId: '', originalAmount: '', exchangeRatePyg: '' }
+    if (!cuenta) {
+      setPagos(arr => [...arr, { ...base, medioSugerido: medio }])
+      return
+    }
+    recordarCuentaReciente(cuenta.id)
+    const { cambio } = cambiarCuentaPago(base, cuentas, cuenta.id, pendiente)
+    setPagos(arr => [...arr, updateAccountPayment({ ...base, ...cambio }, {}, cuentas)])
   }
 
   // Gift card (#280): fila de cobro propia. El código se consulta contra el
@@ -1710,6 +1878,7 @@ export default function FormularioVenta({
           month: '2-digit',
           hour: '2-digit',
           minute: '2-digit',
+          hour12: false,
         })
   }
   // #279 A2: el borrador guardado es compartido; la lista muestra quién lo creó
@@ -1727,6 +1896,18 @@ export default function FormularioVenta({
       it.descuento || it.descuentoPct ? { ...it, descuento: '', descuentoPct: '' } : it,
     ))
   }
+  // «Nueva venta»: vacía carrito, cliente y pagos y vuelve al paso de productos.
+  // Con datos cargados pide confirmar antes de perderlos.
+  function empezarVentaNueva() {
+    limpiarCarrito()
+    setModoCobro(false)
+    setHoja(null)
+    setConfirmarNueva(false)
+  }
+  function pedirNuevaVenta() {
+    if (carritoConDatos || pagos.some(p => p.tradeIn || Number(p.monto) > 0)) setConfirmarNueva(true)
+    else empezarVentaNueva()
+  }
   // Cambiar o quitar el cliente apaga «Vender a crédito»: el crédito es de la ficha anterior.
   function cambiarCliente(siguiente) {
     if ((siguiente?.id ?? null) !== (customer?.id ?? null)) setVenderACredito(false)
@@ -1734,6 +1915,8 @@ export default function FormularioVenta({
   }
   function limpiarCarrito() {
     const { empresaId, sucursalId, userId } = contextoActual()
+    // Vaciar o suspender suelta los IMEI apartados (retomar los vuelve a apartar).
+    void retencion.liberarTodo()
     borrarCarrito(empresaId, sucursalId, userId)
     setItems([])
     setDescuento('')
@@ -1802,7 +1985,7 @@ export default function FormularioVenta({
             items,
             customer,
             descuento,
-            pagos,
+            pagos: sinComprobantes(pagos),
             entrega: f.entrega,
             montoDelivery: f.montoDelivery,
             observacion: f.observacion,
@@ -1828,7 +2011,7 @@ export default function FormularioVenta({
           items,
           customer,
           descuento,
-          pagos,
+          pagos: sinComprobantes(pagos),
           entrega: f.entrega,
           montoDelivery: f.montoDelivery,
           observacion: f.observacion,
@@ -1866,7 +2049,7 @@ export default function FormularioVenta({
   function pedirRecuperar(suspendida) {
     // Si cambió la disponibilidad, primero se avisa: volver o vender igual.
     const faltantes = faltantesDe(suspendida)
-    if (faltantes.length) {
+    if (faltantes.length && ventaSinStock) {
       setStockPendiente({ suspendida, faltantes })
       return
     }
@@ -1985,6 +2168,22 @@ export default function FormularioVenta({
     }
   }
 
+  // Paso 2 · Cobrar: Esc vuelve a productos. Va en captura para ver si había una
+  // lista desplegada o una ventana abierta ANTES de que su propio Esc la cierre
+  // (si no, un Esc que solo cierra la lista sacaría también del cobro).
+  useEffect(() => {
+    if (!modoCobro) return undefined
+    const alEscape = event => {
+      if (event.key !== 'Escape' || esMovilRef.current) return
+      const busqueda = document.getElementById('pos-busqueda-producto')
+      if (busqueda && busqueda.closest('[hidden]')) return
+      if (document.querySelector('[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"], [role="menu"], [aria-haspopup][aria-expanded="true"]')) return
+      setModoCobro(false)
+    }
+    document.addEventListener('keydown', alEscape, true)
+    return () => document.removeEventListener('keydown', alEscape, true)
+  }, [modoCobro])
+
   // Atajos del POS. Solo actúan mientras esta vista está visible (el panel la
   // mantiene montada con `hidden`) y nunca cuando se escribe en un campo,
   // salvo Escape. Los handlers usan el estado del render actual; el efecto se
@@ -1997,12 +2196,16 @@ export default function FormularioVenta({
       const editable =
         target instanceof HTMLElement &&
         (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
-      if (event.key === 'Escape' || editable) return
+      if (event.key === 'Escape') return
       if (event.key === 'F2') {
+        // F2 is the checkout shortcut, even when the search field currently
+        // owns focus. Keep dialogs/overlays in control of their own keys.
+        if (document.querySelector('[role="dialog"]:not([hidden])')) return
         event.preventDefault()
-        busqueda?.focus()
+        irACobrarRapido()
         return
       }
+      if (editable) return
       if ((event.ctrlKey || event.metaKey) && (event.key === 's' || event.key === 'S')) {
         if (
           valido &&
@@ -2021,35 +2224,45 @@ export default function FormularioVenta({
     return () => document.removeEventListener('keydown', onKey)
   })
 
-  // Las herramientas del POS viven en el encabezado del bloque Productos: sin
-  // una franja propia sobre la grilla.
+  // Acciones secundarias de la venta: una fila de íconos con tooltip en el
+  // ticket, sobre el resumen (suspender, nota, envío, compartir, en espera,
+  // detalles y gift cards). Cada una abre lo que ya existía; ninguna calcula.
+  const accionTicket = ({ id, testId, icono, titulo, etiqueta = titulo, onClick, disabled = false, activa = false, haspopup }) => (
+    <Button
+      key={id}
+      type="button"
+      variant="outline"
+      className="pos-accion-icono"
+      data-testid={testId}
+      data-activa={activa ? 'si' : undefined}
+      onClick={onClick}
+      disabled={disabled}
+      title={titulo}
+      aria-label={etiqueta}
+      aria-haspopup={haspopup}
+    >
+      <Icon name={icono} className="h-4 w-4" />
+    </Button>
+  )
   const barraPos = (
       <BarraModulo
-        titulo="Nueva venta"
+        titulo="Acciones de la venta"
         testId="barra-pos"
-        className="w-auto justify-end border-b-0 pb-0"
+        className="pos-tk-acciones w-auto border-b-0 pb-0"
       >
-        {items.length > 0 && (
-          <Button
-            type="button"
-            variant="outline"
-            className="pos-accion-icono"
-            onClick={abrirSuspender}
-            disabled={guardando}
-            title="Suspender venta"
-            aria-label="Suspender venta"
-          >
-            <Icon name="save" className="h-4 w-4" />
-          </Button>
-        )}
-        <Button type="button" variant="outline" className="pos-accion-icono" data-testid="pos-suspendidas" onClick={abrirSuspendidas} title="Ventas suspendidas" aria-label="Ventas suspendidas">
-          <Icon name="clock" className="h-4 w-4" />
-        </Button>
-        <Button type="button" variant="outline" className="pos-accion-icono" data-testid="pos-gift-cards" onClick={() => setGiftCardsOpen(true)} title="Gift cards" aria-label="Gift cards">
-          <Icon name="card" className="h-4 w-4" />
-        </Button>
+        {items.length > 0 && accionTicket({ id: 'suspender', icono: 'save', titulo: 'Suspender venta', onClick: abrirSuspender, disabled: guardando })}
+        {accionTicket({ id: 'nota', testId: 'pos-nota', icono: 'edit', titulo: f.observacion ? 'Nota de la venta (cargada)' : 'Agregar nota', activa: Boolean(f.observacion), onClick: () => setHoja('nota'), haspopup: 'dialog' })}
+        {accionTicket({ id: 'envio', testId: 'pos-envio', icono: 'truck', titulo: f.entrega && f.entrega !== ENTREGA[0] ? `Envío: ${f.entrega}` : 'Agregar envío o delivery', activa: Boolean(f.entrega && f.entrega !== ENTREGA[0]), onClick: () => setHoja('envio'), haspopup: 'dialog' })}
+        {/* Compartir = suspender: la venta queda en «Ventas suspendidas», que ve todo el equipo. */}
+        {items.length > 0 && accionTicket({ id: 'compartir', testId: 'pos-compartir', icono: 'share', titulo: 'Compartir carrito con el equipo (queda en Ventas suspendidas)', onClick: abrirSuspender, disabled: guardando })}
+        {accionTicket({ id: 'suspendidas', testId: 'pos-suspendidas', icono: 'clock', titulo: 'Ventas suspendidas', onClick: abrirSuspendidas })}
+        {accionTicket({ id: 'detalles', testId: 'pos-detalles', icono: 'info', titulo: 'Detalles de la venta y atajos de teclado', etiqueta: 'Detalles de la venta y del día', onClick: () => setDetallesAbierto(true), haspopup: 'dialog' })}
+        {accionTicket({ id: 'giftcards', testId: 'pos-gift-cards', icono: 'card', titulo: 'Gift cards', onClick: () => setGiftCardsOpen(true) })}
       </BarraModulo>
   )
+  // Cantidad de cada producto en la venta: el mosaico del catálogo la muestra.
+  const enCarrito = {}
+  for (const it of items) if (it.productoId) enCarrito[it.productoId] = (enCarrito[it.productoId] || 0) + (Number(it.quantity) || 1)
 
   // ── POS en celular (#429) ───────────────────────────────────────────
   // El bloque de escritorio de abajo pasa cada pieza por `pos(...)`: en
@@ -2062,7 +2275,7 @@ export default function FormularioVenta({
     return esMovil ? null : elemento
   }
   // Mismo criterio que «Sobre pedido» del cobro de escritorio: cualquier vendedor.
-  const puedeVenderSinStock = true
+  const puedeVenderSinStock = ventaSinStock
   const pendientesMovil = pendientesVenta.map(p => ({
     ...p,
     stock: num(productos.find(prod => prod.id === items.find(it => it.key === p.key)?.productoId)?.stock),
@@ -2112,7 +2325,10 @@ export default function FormularioVenta({
   }, [lastOrder])
 
   return (
-    <Card className="p-3 md:p-4">
+    <RetencionContext.Provider value={retencion}>
+    {/* Sin tarjeta envolvente: en escritorio el POS es un espacio de trabajo
+        (catálogo | ticket) de borde a borde; ver posVender.css. */}
+    <div className="pos-vender">
       {accesoStockInvalidado && (
         <Aviso tono="error" como="div" role="alert" className="mb-4" data-testid="pos-acceso-stock-invalidado">
           <p>El acceso al stock cambió. Verificá tu sesión y sucursal antes de continuar.</p>
@@ -2120,7 +2336,7 @@ export default function FormularioVenta({
         </Aviso>
       )}
       {ok && !esMovil && (
-        <Aviso tono="ok" como="div" aria-live="polite" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl p-4">
+        <Aviso tono="ok" como="div" aria-live="polite" data-testid="pos-exito-escritorio" className="pos-exito-escritorio mb-4 flex flex-wrap items-center gap-3 rounded-xl p-4">
           <CheckAnimado size={36} className="shrink-0" />
           <span className="min-w-0">
             <b className="block">
@@ -2223,6 +2439,10 @@ export default function FormularioVenta({
           if (target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON' || target.tagName === 'SELECT' || target.tagName === 'A') return
           // Celular: Enter en un campo nunca guarda la venta; solo el botón explícito.
           if (esMovilRef.current && target.tagName === 'INPUT') event.preventDefault()
+          // Enter en los buscadores (producto y cliente) elige o agrega, nunca confirma
+          // la venta: si la lista aún no se filtró, el envío implícito del formulario
+          // cobraba el carrito a medio armar.
+          if (target.closest('#pos-busqueda-producto, [data-testid="pos-bloque-cliente"]')) event.preventDefault()
         }}
         className="pos-f2 flex flex-col gap-4"
       >
@@ -2234,30 +2454,50 @@ export default function FormularioVenta({
           </div>
         )}
 
-        {/* Resumen fijo: cruza las dos columnas en desktop y queda al pie en
-            pantallas angostas (ahí la barra superior es el acceso rápido). */}
-        <div
-          data-testid="resumen-columna"
-          className={esMovil ? 'order-last hidden' : 'order-last'}
-        >
-          <details className="inicio-disclosure"><summary>Detalles de la venta y del día</summary>
-          <p className="mb-2 text-xs text-mute">Fecha: {fechaClave().split('-').reverse().join('/')}</p>
-          <ResumenVenta
-            items={items}
-            unidades={cantTotal}
-            montoDescuento={gsNum(descuento)}
-            montoDelivery={montoDeliveryEfectivo}
-            dia={resumenDia}
-          />
-          </details>
-        </div>
+        {/* Detalles de la venta y del día + atajos: viven en un popup que abre el
+            ícono de la cabecera de Productos, para que el catálogo y el ticket
+            ocupen todo el alto de la pantalla (sin franjas debajo). */}
+        {!esMovil && (
+          <Popup
+            open={detallesAbierto}
+            onClose={() => setDetallesAbierto(false)}
+            tipo="detalle"
+            tamano="md"
+            title="Detalles de la venta y del día"
+            testId="pos-detalles-popup"
+          >
+            <div data-testid="resumen-columna" className="space-y-4">
+              <p className="text-xs text-mute">Fecha: {fechaClave().split('-').reverse().join('/')}</p>
+              <ResumenVenta
+                items={items}
+                unidades={cantTotal}
+                montoDescuento={gsNum(descuento)}
+                montoDelivery={montoDeliveryEfectivo}
+                dia={resumenDia}
+              />
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-mute" data-testid="pos-atajos">
+                <span className="font-semibold uppercase tracking-wider">Atajos</span>
+                <Atajo k="F2" label="Cobrar" />
+                <Atajo k="Ctrl+S" label="Guardar venta" />
+                <Atajo k="Esc" label="Cerrar ventana" />
+              </div>
+            </div>
+          </Popup>
+        )}
 
-        {/* Operación (cliente + buscador + productos) | carrito y cobro. */}
+        {/* Espacio de trabajo: catálogo (izquierda) | ticket en vivo (derecha),
+            dos paneles de alto completo separados por una línea. */}
         <div
           ref={layoutRef}
           data-testid="pos-layout"
+          // Región accesible del espacio de trabajo (catálogo | ticket); en
+          // celular la expone `pos-movil` y este bloque queda oculto.
+          role="region"
+          aria-label="Nueva venta"
+          data-cobro={modoCobro && !esMovil && items.length > 0 ? 'si' : undefined}
+          data-divisor={divisor.izq != null ? 'manual' : undefined}
           style={divisor.izq != null ? { '--pos-izq': divisor.izq } : undefined}
-          className={`pos-layout relative grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] xl:grid-cols-2${esMovil ? ' hidden' : ''}`}
+          className={`pos-layout pos-ws relative grid grid-cols-1 items-start${esMovil ? ' hidden' : ''}`}
         >
           <div
             role="separator"
@@ -2272,13 +2512,7 @@ export default function FormularioVenta({
             className="pos-divisor hidden lg:block"
             {...divisor.props}
           />
-          <div className="pos-col-izq flex min-w-0 flex-col gap-3">
-            {/* Cliente compacto arriba del catálogo: define la lista de precios. */}
-            {pos('cliente',
-            <PosCustomer
-              sesion={sesion} esDemo={esDemo} customer={customer} setCustomer={cambiarCliente}
-              billingTo={billingTo} setBillingTo={setBillingTo} setF={setF} onStats={setDeudaCliente}
-            />)}
+          <div className="pos-col-izq pos-ws-catalogo flex min-w-0 flex-col">
             {pos('productos',
             <PasoProductos
               sesion={sesion}
@@ -2311,6 +2545,8 @@ export default function FormularioVenta({
               combos={combos}
               agregarCombo={agregarCombo}
               noticeCombo={noticeCombo}
+              resolverPreciosCatalogo={resolverPreciosCatalogo}
+              contextoPreciosCatalogo={contextoPreciosCatalogo}
               familiasVisibles={familiasServidor ?? familiasVisibles}
               catalogoServidor={catalogoServidor.activo ? catalogoServidor : null}
               agregarProducto={agregarProducto}
@@ -2318,25 +2554,32 @@ export default function FormularioVenta({
               variantePara={variantePara}
               onElegirVariante={(familia, opciones) => elegirVariante(familia, opciones)}
               onCerrarVariante={() => setVariantePara(null)}
-              acciones={barraPos}
+              hayItems={items.length > 0}
+              onAgregarOtro={enfocarBusquedaProducto}
+              onCobrar={irACobrarRapido}
+              enCarrito={enCarrito}
             />)}
-
-            {/* Atajos al pie de la operación (en pantallas angostas no se muestran). */}
-            <div className="hidden items-center gap-x-4 gap-y-1.5 text-xs text-mute md:flex">
-              <span className="font-semibold uppercase tracking-wider text-mute">Atajos</span>
-              <Atajo k="F2" label="Buscar producto" />
-              <Atajo k="Ctrl+S" label="Guardar venta" />
-              <Atajo k="Esc" label="Cerrar ventana" />
-            </div>
           </div>
 
-          {/* Columna de la venta (carrito + cobro y entrega): pegada como un solo
-              bloque al deslizar el catálogo; si es más alta que la pantalla se
-              desplaza por dentro y «Cobrar» queda fijo al pie. */}
+          {/* Ticket en vivo (carrito + cobro y entrega): pegado arriba mientras se
+              desliza el catálogo; «Cobrar» queda fijo al pie de la pantalla. */}
           <div
             data-testid="pos-columna-venta"
-            className="pos-columna-venta flex min-w-0 flex-col gap-2"
+            className="pos-columna-venta pos-ws-ticket flex min-w-0 flex-col"
           >
+            {/* Cabecera del ticket (solo escritorio). */}
+            <div data-testid="pos-ticket-cabecera" className="pos-ticket-cabecera hidden items-center justify-between gap-3 lg:flex">
+              <h2 className="pos-ticket-titulo">Venta actual</h2>
+              <span className="pos-ticket-cuenta tabular-nums" aria-live="polite">
+                {cantTotal > 0 ? `${cantTotal} ${cantTotal === 1 ? 'ítem' : 'ítems'}` : 'Sin productos'}
+              </span>
+            </div>
+            {/* El cliente queda junto al ticket y al total; el catálogo conserva el foco de búsqueda. */}
+            {pos('cliente',
+            <PosCustomer
+              sesion={sesion} esDemo={esDemo} customer={customer} setCustomer={cambiarCliente}
+              billingTo={billingTo} setBillingTo={setBillingTo} setF={setF} onStats={setDeudaCliente} onSelected={enfocarBusquedaProducto}
+            />)}
             {pos('carrito',
             <PasoCarrito
               items={items}
@@ -2366,10 +2609,15 @@ export default function FormularioVenta({
               modoCobro={modoCobro && !esMovil && items.length > 0}
               onListo={() => setModoCobro(true)}
               onEditar={() => setModoCobro(false)}
+              acciones={barraPos}
             />)}
 
-            {pos('cobro',
-            <PasoCobro
+            <div data-testid="pos-cobro-stage" className="flex min-w-0 flex-col gap-2">
+              {/* The cart footer owns the single transition into checkout. The
+                  separate CTA used to repeat the same action immediately below
+                  it and made the POS feel cramped. */}
+              {items.length > 0 && <div className={!esMovil && !modoCobro ? 'hidden' : undefined}>
+              {pos('cobro', <PasoCobro
               customer={customer}
               repartidores={repartidores}
               pagaAlRecibir={pagaAlRecibir}
@@ -2391,6 +2639,7 @@ export default function FormularioVenta({
               pagos={pagos}
               setPagos={setPagos}
               onAgregarPago={agregarPago}
+              onAgregarMedio={agregarPagoDeMedio}
               onAgregarGiftCard={agregarGiftCard}
               onConsultarGiftCard={consultarGiftCard}
               guardando={guardando}
@@ -2403,7 +2652,7 @@ export default function FormularioVenta({
               totalGeneral={totalGeneral}
               totalPagado={totalPagado}
               pendiente={pendiente}
-              vuelto={vueltoExtranjero.permitido ? vueltoExtranjero.vuelto : 0}
+              vuelto={(vueltoExtranjero.permitido ? vueltoExtranjero.vuelto : 0) + vueltoDePagos(pagos)}
               f={f}
               setF={setF}
               set={set}
@@ -2412,11 +2661,16 @@ export default function FormularioVenta({
               cantTotal={cantTotal}
               ok={ok}
               pendientes={pendientesVenta}
+              ventaSinStock={ventaSinStock}
               onIrAlCarrito={irAlCarrito}
+              onVolver={esMovil ? () => setHoja(null) : () => setModoCobro(false)}
+              onNuevaVenta={pedirNuevaVenta}
               onElegirUnidad={setImeiPara}
               onSobrePedido={key => editarItem(key, { sobrePedido: true, serials: [], reservado: false })}
               onTransito={key => editarItem(key, { sobrePedido: true, enTransito: true, serials: [], reservado: false })}
-            />)}
+              />)}
+              </div>}
+            </div>
           </div>
         </div>
 
@@ -2428,6 +2682,10 @@ export default function FormularioVenta({
             {elementosPos.productos && cloneElement(elementosPos.productos, { acciones: null })}
           </div>
         )}
+        {/* Nota y envío: en celular desde las acciones de inicio; en escritorio
+            desde la fila de acciones del ticket. Mismo estado `f` que el cobro. */}
+        <HojaEnvio open={hoja === 'envio'} onClose={() => setHoja(null)} f={f} setF={setF} />
+        <HojaNota open={hoja === 'nota'} onClose={() => setHoja(null)} f={f} setF={setF} />
         {esMovil && <BarraCarrito cantidad={cantTotal} total={totalGeneral} onAbrir={() => setHoja('carrito')} />}
         {esMovil && (
           <>
@@ -2440,11 +2698,9 @@ export default function FormularioVenta({
               cantidad={cantTotal}
               onCobrar={cobrarMovil}
             >
-              {elementosPos.carrito}
+              {elementosPos.carrito && cloneElement(elementosPos.carrito, { acciones: null })}
             </HojaCarrito>
             <HojaCliente open={hoja === 'cliente'} onClose={() => setHoja(null)}>{elementosPos.cliente}</HojaCliente>
-            <HojaEnvio open={hoja === 'envio'} onClose={() => setHoja(null)} f={f} setF={setF} />
-            <HojaNota open={hoja === 'nota'} onClose={() => setHoja(null)} f={f} setF={setF} />
             <HojaSinStock
               open={hoja === 'sinstock'}
               onClose={() => setHoja('carrito')}
@@ -2457,6 +2713,8 @@ export default function FormularioVenta({
               <CobroMovil
                 open
                 onClose={() => setHoja(null)}
+                onNuevaVenta={pedirNuevaVenta}
+                lineas={<LineasSoloLectura items={items} productos={productos} />}
                 cuentas={cuentas}
                 usaCuentas={usaCuentas}
                 errorCuentas={errorCuentas}
@@ -2532,11 +2790,13 @@ export default function FormularioVenta({
                 {fila.nombre} · {gs(Number(fila.precio) || 0)} c/u
               </p>
               <SerialUnitPicker
+                sobrePedido={ventaSinStock}
                 product={productoFila}
                 branchId={sucursal?.id || ''}
-                customerName={customer.name || f.cliente}
+                usuarioId={contextoActual().userId}
+                puedeLiberarAjenas={puedeLiberarAjenas}
                 selectedSerials={fila.serials || []}
-                // Elegir unidad en el picker crea la reserva: la línea lo muestra.
+                // Elegir la unidad la aparta 5 min para este carrito (sin pedir cliente): la línea muestra el contador.
                 onChange={serials => editarItem(fila.key, { serials, reservado: serials.length > 0 })}
                 onRequiresSerial={(requiere, unidades) => {
                   // #263: la marca sigue el estado real del selector (antes solo
@@ -2546,6 +2806,7 @@ export default function FormularioVenta({
                 }}
                 disabled={guardando}
               />
+              {ventaSinStock ? (
               <label className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${unidadesDeImei > 0 ? 'border-ink-600 bg-ink-800/40 text-mute/70' : 'border-warn/30 bg-warn/5 text-mute'}`}>
                 <input
                   type="checkbox"
@@ -2560,9 +2821,14 @@ export default function FormularioVenta({
                     : <>Vender <b className="text-fore">sin IMEI (sobre pedido)</b>: el cliente reserva sin stock; el IMEI se completa al entregar.</>}
                 </span>
               </label>
+              ) : unidadesDeImei > 0 ? (
+                <p className="rounded-xl border border-ink-600 bg-ink-800/40 p-3 text-sm text-mute">Con stock no se vende sin IMEI: elegí la unidad de arriba (hay {unidadesDeImei} disponible{unidadesDeImei === 1 ? '' : 's'}).</p>
+              ) : (
+                <Nota tono="warn" como="div" compact data-testid="imei-sin-unidades">No hay unidades disponibles de este equipo. Quitalo del carrito o elegí otro.</Nota>
+              )}
               {!decidido && (
                 <p role="status" data-testid="imei-falta-eleccion" className="text-xs font-semibold text-warn">
-                  Elegí la unidad exacta o marcá «vender sin IMEI» para cerrar la línea.
+                  {ventaSinStock ? 'Elegí la unidad exacta o marcá «vender sin IMEI» para cerrar la línea.' : 'Elegí la unidad exacta para cerrar la línea.'}
                 </p>
               )}
               <div className="flex justify-end">
@@ -2570,7 +2836,7 @@ export default function FormularioVenta({
                   type="button"
                   onClick={() => setImeiPara(null)}
                   disabled={!decidido}
-                  title={!decidido ? 'Elegí la unidad exacta o marcá «vender sin IMEI».' : undefined}
+                  title={!decidido ? (ventaSinStock ? 'Elegí la unidad exacta o marcá «vender sin IMEI».' : 'Elegí la unidad exacta.') : undefined}
                 >
                   Listo
                 </Button>
@@ -2825,6 +3091,17 @@ export default function FormularioVenta({
         busy={descartando}
       />
 
+      <ConfirmDialog
+        open={confirmarNueva}
+        onCancel={() => setConfirmarNueva(false)}
+        onConfirm={empezarVentaNueva}
+        title="¿Empezar una venta nueva?"
+        description="Se vacían el carrito, el cliente y los pagos de esta venta. No se puede deshacer."
+        confirmLabel="Vaciar y empezar"
+        cancelLabel="Seguir con esta venta"
+        variant="danger"
+      />
+
       <GiftCardsPos
         open={giftCardsOpen}
         onClose={() => setGiftCardsOpen(false)}
@@ -2871,6 +3148,7 @@ export default function FormularioVenta({
       </Modal>
 
       {lastOrder && <ComprobantePreview order={lastOrder} open={comprobante} onClose={() => setComprobante(false)} />}
-    </Card>
+    </div>
+    </RetencionContext.Provider>
   )
 }

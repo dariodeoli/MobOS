@@ -4,6 +4,7 @@
 
 import { test, expect } from '@playwright/test'
 import { SEED } from './helpers/seed-data.js'
+import { botonMenuPago } from './helpers/menu-pago.js'
 
 async function caja(locator) {
   const rect = await locator.first().evaluate((node) => {
@@ -73,7 +74,7 @@ test('mobile 390: carrito, cobros y entrega llegan al target de 44', async ({ pa
   // #429: un equipo sin IMEI frena el cobro del celular («Elegir unidad»): se quita la línea
   // y el formulario completo de pagos se abre desde «Otros medios y entrega».
   await filaIphone.getByRole('button', { name: `Eliminar ${SEED.products.iphone.name}` }).click()
-  const quitar = page.getByRole('dialog', { name: '¿Eliminar la línea?' })
+  const quitar = page.getByRole('alertdialog', { name: '¿Eliminar la línea?' })
   if (await quitar.isVisible().catch(() => false)) await quitar.getByRole('button', { name: 'Eliminar línea' }).click()
   await page.getByTestId('carrito-cobrar').click()
   await page.getByTestId('medio-otros').click()
@@ -88,10 +89,10 @@ test('mobile 390: carrito, cobros y entrega llegan al target de 44', async ({ pa
   await page.getByRole('option', { name: /Caja E2E/ }).first().click()
   await expect(pagos.getByTestId('cuenta-capsula').first()).toBeVisible()
   // #391: cambiar de cuenta es en el lugar y «Paga al recibir» es un interruptor.
-  await toque(pagos.getByTestId('cuenta-cambiar').first(), 'cambiar cuenta')
+  await toque(botonMenuPago(pagos.getByTestId('cuenta-capsula').first()), 'menú ⋯ del pago')
   await toque(page.getByTestId('pos-paga-al-recibir'), 'paga al recibir')
   await toque(pagos.getByLabel('Monto original').first(), 'monto original')
-  await toque(pagos.getByRole('button', { name: 'Eliminar pago 1' }), 'eliminar pago')
+  await toque(pagos.getByTestId('pago-estado').first(), 'estado del pago')
   await toque(page.getByRole('button', { name: /^\+ Agregar (otro )?pago$/ }), 'agregar pago')
   await toque(page.getByRole('button', { name: /^(Confirmar venta|Crear pedido|Guardar pedido)/ }), 'botón principal')
 
@@ -124,8 +125,9 @@ test('mobile 390: los modales de la venta son usables (targets de 44)', async ({
   await page.setViewportSize({ width: 390, height: 844 })
   await armarCarrito(page, { abrirCarrito: false })
 
-  // Suspender venta.
-  await page.getByRole('button', { name: 'Suspender venta' }).click()
+  // Suspender venta se abre desde las acciones secundarias del celular.
+  await page.getByRole('button', { name: 'Más acciones', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Suspender venta' }).click()
   const suspender = page.getByRole('dialog', { name: 'Suspender venta' })
   await toque(suspender.getByLabel('Etiqueta (opcional)'), 'suspender · etiqueta')
   await toque(suspender.getByRole('button', { name: 'Cancelar' }), 'suspender · cancelar')
@@ -134,6 +136,7 @@ test('mobile 390: los modales de la venta son usables (targets de 44)', async ({
   await expect(page.getByText(/Venta suspendida/)).toBeVisible({ timeout: 15_000 })
 
   // Ventas suspendidas (la lista del borrador recién creado).
+  await page.getByRole('button', { name: 'Más acciones', exact: true }).click()
   await page.getByTestId('pos-suspendidas').click()
   const suspendidas = page.getByRole('dialog', { name: 'Ventas suspendidas' })
   await expect(suspendidas.getByRole('button', { name: 'Recuperar' }).first()).toBeVisible()

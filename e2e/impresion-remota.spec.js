@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { leerRaster } from './helpers/raster-qr.js'
 import { SEED } from './helpers/seed-data.js'
 import { crearPuenteFalso, parearPuente } from './helpers/fake-bridge.mjs'
+import { abrirVistaPreviaComprobante } from './helpers/pedido-imprimir.js'
 
 const API = `http://localhost:${process.env.MOBOS_E2E_API_PORT || '3001'}`
 const NOMBRE = 'Térmica E2E remota'
@@ -150,7 +151,7 @@ function leerCache(page) {
 // Crea el puente desde la UI (así se cubre el código visible para ADMIN) y
 // devuelve el código de vinculación que se usa para parear el puente falso.
 async function crearPuentePorUi(page, nombre) {
-  await page.goto('/configuracion/dispositivos')
+  await page.goto('/configuracion/impresion')
   // El tope de puentes por empresa es 20: si la base se reutiliza entre
   // corridas, los E2E viejos lo agotan y el código de vinculación no aparece.
   const puentes = await apiImpresion(page, '/api/print/bridges')
@@ -226,7 +227,7 @@ async function destinoComprobante(page, bridgeId) {
 
 test.describe('impresión remota: configuración', () => {
   test('dos dispositivos ven la misma configuración del backend', async ({ page, browser }) => {
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     await asegurarImpresora(page)
     await page.reload()
     await expect(page.getByText(NOMBRE).first()).toBeVisible({ timeout: 20_000 })
@@ -238,13 +239,13 @@ test.describe('impresión remota: configuración', () => {
     // Segundo dispositivo: contexto nuevo, sin localStorage previo.
     const contexto = await browser.newContext({ storageState: 'e2e/.auth/admin.json' })
     const otra = await contexto.newPage()
-    await otra.goto('/configuracion/dispositivos')
+    await otra.goto('/configuracion/impresion')
     await expect(otra.getByText(NOMBRE).first()).toBeVisible({ timeout: 20_000 })
     await contexto.close()
   })
 
   test('el backend pisa la caché vieja de localStorage', async ({ page }) => {
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     await asegurarImpresora(page)
     await page.reload()
     await expect(page.getByText(NOMBRE).first()).toBeVisible({ timeout: 20_000 })
@@ -277,7 +278,7 @@ test.describe('impresión remota: configuración', () => {
       }, { timeout: 15_000, intervals: [250, 250, 250, 250] }).toBe(true)
     }
 
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     await asegurarImpresora(page)
     // La caché con la impresora prueba que el refresco del montaje ya terminó
     // de escribir; recién ahí se corta el backend. Así ninguna request queda
@@ -314,7 +315,7 @@ test.describe('impresión remota: configuración', () => {
   })
 
   test('editar una impresora por UI actualiza el backend y la caché', async ({ page }) => {
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     await asegurarImpresora(page)
     await page.reload()
     const tarjeta = tarjetaDe(page, NOMBRE)
@@ -335,7 +336,7 @@ test.describe('impresión remota: configuración', () => {
   })
 
   test('la comparativa lista dos impresoras y avisa que falta vincular el puente', async ({ page }) => {
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     await asegurarImpresoraSuelta(page, { nombre: NOMBRE_COMPARATIVA_A, destino: DESTINO_COMPARATIVA_A })
     await asegurarImpresoraSuelta(page, { nombre: NOMBRE_COMPARATIVA_B, destino: DESTINO_COMPARATIVA_B })
     await page.reload()
@@ -455,7 +456,7 @@ test.describe('impresión remota: cola con puente falso', () => {
     })
     expect(reporte.ok()).toBeTruthy()
 
-    await page.goto('/configuracion/dispositivos?panel=cola')
+    await page.goto('/configuracion/impresion?panel=cola')
     const fila = page.getByRole('row').filter({ hasText: validacion })
     await expect(fila).toBeVisible({ timeout: 20_000 })
     const entrada = fila.getByLabel(`Número secreto de la validación ${validacion}`)
@@ -497,7 +498,7 @@ test.describe('impresión remota: cola con puente falso', () => {
       await page.getByTestId('pedido-fila').first().click()
       await expect(page.getByText('Artículos preparados')).toBeVisible()
       const tokenEmitido = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/orders\/[^/]+\/access-tokens$/.test(new URL(r.url()).pathname)).then(r => r.json())
-      await page.getByRole('button', { name: 'Imprimir comprobante' }).click()
+      await abrirVistaPreviaComprobante(page)
       const { token: tokenQr } = await tokenEmitido
       expect(tokenQr).toMatch(/^[A-Za-z0-9_-]{32}$/)
       await page.getByRole('button', { name: 'Impresión directa' }).click()
@@ -533,7 +534,7 @@ test.describe('impresión remota: cola con puente falso', () => {
     // reclamando, así que el trabajo queda PENDIENTE y actúa el guarda.
     await page.route('http://127.0.0.1:17890/**', (ruta) => ruta.abort())
     // Navegar primero: el helper de API sale del origen de la app.
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     // Limpieza: pendientes viejos del mismo destino romperían la ventana del
     // guarda; se cancelan antes de empezar.
     const previos = await apiImpresion(page, '/api/print/jobs?state=PENDIENTE&limit=100')
@@ -551,7 +552,7 @@ test.describe('impresión remota: cola con puente falso', () => {
     await expect(page.getByText('Artículos preparados')).toBeVisible()
 
     // Primer click: encola (queda pendiente).
-    await page.getByRole('button', { name: 'Imprimir comprobante' }).click()
+    await abrirVistaPreviaComprobante(page)
     await page.getByRole('button', { name: 'Impresión directa' }).click()
     await expect(page.getByText('Comprobante se envió a la impresora')).toBeVisible({ timeout: 15_000 })
 
@@ -604,7 +605,7 @@ test.describe('impresión remota: cola con puente falso', () => {
     expect(encolado.datos.job.state).toBe('PENDIENTE')
 
     // El monitor lo lista con tipo, referencia, usuario e impresora.
-    await page.goto('/configuracion/dispositivos?panel=sincronizacion')
+    await page.goto('/configuracion/impresion?panel=sincronizacion')
     const fila = page.getByRole('listitem').filter({ hasText: referencia })
     await expect(fila).toBeVisible({ timeout: 20_000 })
     await expect(fila.getByText('Comprobante', { exact: true })).toBeVisible()
@@ -613,7 +614,7 @@ test.describe('impresión remota: cola con puente falso', () => {
 
     // Cancelar pide confirmación y deja el trabajo cancelado en la API.
     await fila.getByRole('button', { name: 'Cancelar', exact: true }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancelar trabajos' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar trabajos' }).click()
     await expect(page.getByText(/trabajos? cancelado/i).first()).toBeVisible({ timeout: 10_000 })
     const detalle = await apiImpresion(page, `/api/print/jobs/${jobId}`)
     expect(detalle.datos?.job?.state).toBe('CANCELADO')
@@ -644,14 +645,14 @@ test.describe('impresión remota: cola con puente falso', () => {
       ids.push(encolado.datos.job.id)
     }
 
-    await page.goto('/configuracion/dispositivos?panel=sincronizacion')
+    await page.goto('/configuracion/impresion?panel=sincronizacion')
     for (const reference of referencias) {
       const fila = page.getByRole('listitem').filter({ hasText: reference })
       await expect(fila).toBeVisible({ timeout: 20_000 })
       await fila.getByRole('checkbox').check()
     }
     await page.getByRole('button', { name: /Cancelar seleccionados/ }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancelar trabajos' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar trabajos' }).click()
     await expect(page.getByText(/trabajos cancelados/i).first()).toBeVisible({ timeout: 10_000 })
     for (const id of ids) {
       const detalle = await apiImpresion(page, `/api/print/jobs/${id}`)
@@ -697,7 +698,7 @@ test.describe('impresión remota: cola con puente falso', () => {
     expect(detalle.datos?.job?.state).toBe('INCIERTO')
 
     // En el monitor aparece como incierto y SIN Cancelar (se revisa en papel).
-    await page.goto('/configuracion/dispositivos?panel=sincronizacion')
+    await page.goto('/configuracion/impresion?panel=sincronizacion')
     const fila = page.getByRole('listitem').filter({ hasText: referencia })
     await expect(fila).toBeVisible({ timeout: 20_000 })
     await expect(fila.getByText('Incierto', { exact: true })).toBeVisible()
@@ -721,11 +722,11 @@ test.describe('impresión remota: cola con puente falso', () => {
     }
 
     // Se cancela el primero desde el monitor (el puente sigue apagado).
-    await page.goto('/configuracion/dispositivos?panel=sincronizacion')
+    await page.goto('/configuracion/impresion?panel=sincronizacion')
     const fila = page.getByRole('listitem').filter({ hasText: encolados[0].reference })
     await expect(fila).toBeVisible({ timeout: 20_000 })
     await fila.getByRole('button', { name: 'Cancelar', exact: true }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancelar trabajos' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar trabajos' }).click()
     await expect(page.getByText(/cancelado/i).first()).toBeVisible({ timeout: 10_000 })
 
     // Reconecta: el claim entrega el pendiente y nunca el cancelado.
@@ -786,7 +787,7 @@ test.describe('impresión remota: cola con puente falso', () => {
   })
 
   test('dos sucursales: cada trabajo sale por el puente de su sucursal', async ({ page }) => {
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     sembrarVentaSucursalDos()
     // Los E2E de impresión reusan la base: los puentes de esta prueba se
     // revocan antes de crear los nuevos para no agotar el tope de 20.
@@ -851,7 +852,7 @@ test.describe('impresión remota: cola con puente falso', () => {
         })
         expect(latido.ok).toBe(true)
       }
-      await page.goto('/configuracion/dispositivos?panel=diagnostico')
+      await page.goto('/configuracion/impresion?panel=diagnostico')
       const cobertura = page.getByTestId('cobertura-sucursales')
       await expect(cobertura).toBeVisible({ timeout: 20_000 })
       await expect(cobertura.getByText(SEED.branchName, { exact: true })).toBeVisible()
@@ -861,7 +862,7 @@ test.describe('impresión remota: cola con puente falso', () => {
       // Alerta: la sucursal B tiene ventas y queda sin puente activo.
       const bajaB = await apiImpresion(page, `/api/print/bridges/${puenteB.datos.bridge.id}`, { method: 'DELETE' })
       expect(bajaB.status).toBe(200)
-      await page.goto('/configuracion/dispositivos?panel=diagnostico')
+      await page.goto('/configuracion/impresion?panel=diagnostico')
       const alerta = page.getByTestId('alerta-sucursal-sin-puente')
       await expect(alerta).toBeVisible({ timeout: 20_000 })
       await expect(alerta).toContainText(SEED.branch2Name)
@@ -878,7 +879,7 @@ test.describe('impresión remota: cola con puente falso', () => {
     }
   })
 
-  test('con el agente local disponible la prueba no pasa por el backend', async ({ page }) => {    await page.goto('/configuracion/dispositivos')
+  test('con el agente local disponible la prueba no pasa por el backend', async ({ page }) => {    await page.goto('/configuracion/impresion')
     await asegurarImpresora(page)
     await page.reload()
 
@@ -975,7 +976,7 @@ test.describe('estado vivo y popup de prueba', () => {
     // La e2e corre sin agente: se corta 127.0.0.1 para que ni una instalación
     // local de la máquina de turno pueda responder y falsear el estado.
     await page.route('http://127.0.0.1:17890/**', (ruta) => ruta.abort())
-    await page.goto('/configuracion/dispositivos')
+    await page.goto('/configuracion/impresion')
     await asegurarImpresora(page)
     await page.reload()
 

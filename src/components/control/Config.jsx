@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useSesion } from '@/lib/sesion'
 import { api } from '@/lib/api/client'
 import AttachmentInput from '@/components/shared/AttachmentInput'
@@ -10,7 +10,8 @@ import { sessionApi } from '@/lib/api/session'
 import { deviceId } from '@/lib/deviceId'
 import { comprimirImagen } from '@/utils/imagen'
 import { fechaHora as fmtDate } from '@/utils/fecha'
-import { Aviso, Badge, Button, Card, ConfirmDialog, Input, Modal, PasswordInput, PinInput, Subtabs, useToast } from '@/components/ui'
+import { Aviso, Badge, Button, Card, Input, PasswordInput, PinInput, Subtabs, useToast } from '@/components/ui'
+import { ConfirmDialog, FormActions, Modal } from '@/components/shared/popupKit'
 import Icon from '@/components/shared/Icon'
 import SesionDispositivo from '@/components/shared/SesionDispositivo'
 import UsoEquipo from '@/components/control/UsoEquipo'
@@ -28,10 +29,9 @@ import { EstadoGuardado, useGuardadoCuenta } from '@/components/control/Guardado
 import { pestanasConIconos } from '@/components/control/config/pestanasConIconos'
 import General from '@/components/control/config/General'
 import PortalClientes from '@/components/control/config/PortalClientes'
-import Notificaciones from '@/components/control/config/Notificaciones'
 import PlanFacturacion from '@/components/control/config/PlanFacturacion'
 import { prefijoEfectivo, vistaPreviaNumeros } from '@/components/control/config/formatoPedido'
-import TiendaModulos from '@/components/control/TiendaModulos'
+import { useModulos } from '@/lib/useModulos'
 
 // Un logo por modo (UX Config → Logos): el modo claro lleva el logo oscuro y
 // el modo oscuro el logo claro, y la vista previa se hace **sobre el fondo real
@@ -67,21 +67,21 @@ function ConfirmarLogo({ item, busy, onCancel, onConfirm }) {
 
 // #299 · Organización en secciones por tarea: cada una se abre con su tarea
 // clara y no se mezcla con el resto. El orden es el del uso cotidiano.
-const ORG_ICONOS = { datos: 'store', modulos: 'grid', identidad: 'image', sucursales: 'building', fiscales: 'receipt', numeracion: 'list', politicas: 'shield', portal: 'globe', notificaciones: 'bell', peligro: 'alert' }
+const ORG_ICONOS = { datos: 'store', identidad: 'image', sucursales: 'building', fiscales: 'receipt', numeracion: 'list', politicas: 'shield', portal: 'globe', plan: 'card' }
 const ORG_SECCIONES = [
   ['datos', 'Datos generales'],
-  ['modulos', 'Tienda de módulos'],
   ['identidad', 'Identidad visual'],
   ['sucursales', 'Sucursales y depósitos'],
   ['fiscales', 'Datos fiscales'],
   ['numeracion', 'Numeración'],
   ['politicas', 'Políticas'],
   ['portal', 'Portal de clientes'],
-  ['notificaciones', 'Notificaciones'],
-  ['peligro', 'Zona de peligro'],
+  ['plan', 'Plan y facturación'],
 ]
 
 export default function Config({ seccion = 'organizacion' } = {}) {  const { sesion, empresa, sucursal, perfilEmpresa, esDemo } = useSesion()
+  const location = useLocation()
+  const navigate = useNavigate()
   const toast = useToast()
   const esDueno = sesion?.esPropietario
   // En la demo no hay sesión real: los ajustes que van contra la API se
@@ -114,7 +114,20 @@ export default function Config({ seccion = 'organizacion' } = {}) {  const { ses
   const [eliminarAbierto, setEliminarAbierto] = useState(false)
   // #299: sección activa de Organización (cada tarea abre sola, sin apilar
   // todo en una columna).
-  const [org, setOrg] = useState('datos')
+  // `?org=portal` abre esa sección (el «Configurar ›» de un módulo la usa).
+  const orgDeUrl = () => {
+    const pedido = new URLSearchParams(window.location.search).get('org')
+    return ORG_SECCIONES.some(([id]) => id === pedido) ? pedido : 'datos'
+  }
+  const [org, setOrg] = useState(orgDeUrl)
+  useEffect(() => {
+    const pedido = new URLSearchParams(location.search).get('org')
+    if (ORG_SECCIONES.some(([id]) => id === pedido)) setOrg(pedido)
+  }, [location.search])
+  // Portal de clientes se configura solo con su módulo activo.
+  const modulos = useModulos()
+  const seccionesOrg = useMemo(() => ORG_SECCIONES.filter(([id]) => id !== 'portal' || modulos.activo('portal-clientes')), [modulos])
+  useEffect(() => { if (org === 'portal' && !modulos.activo('portal-clientes') && modulos.resuelto) setOrg('datos') }, [org, modulos])
 
   // El formulario se hidrata solo al cargar (y al recargar) la cuenta: los
   // guardados parciales actualizan `account` sin pisar lo que el usuario está
@@ -185,7 +198,10 @@ export default function Config({ seccion = 'organizacion' } = {}) {  const { ses
   async function reauthenticate() {
     if (!password || busy) return
     setBusy(true); setFailure(''); setNotice('')
-    try { const result = await api.post('/api/account', { password }); setPassword(''); setAccount(current => current ? { ...current, reauthValidUntil: result.validUntil } : current); setNotice('Contraseña verificada durante 10 minutos para acciones sensibles.') } catch (error) { setFailure(error.message || 'No se pudo reautenticar.') } finally { setBusy(false) }
+    // Si la cuenta aún no cargó (una contraseña errónea invalida las consultas en vuelo),
+    // se vuelve a pedir: sin cuenta no hay dónde anotar la ventana de 10 minutos.
+    const sinCuenta = !account
+    try { const result = await api.post('/api/account', { password }); setPassword(''); setAccount(current => current ? { ...current, reauthValidUntil: result.validUntil } : current); if (sinCuenta) await load(); setNotice('Contraseña verificada durante 10 minutos para acciones sensibles.') } catch (error) { setFailure(error.message || 'No se pudo reautenticar.') } finally { setBusy(false) }
   }
   async function revoke(sessionId) {
     if (busy) return
@@ -272,14 +288,12 @@ export default function Config({ seccion = 'organizacion' } = {}) {  const { ses
       {seccion === 'organizacion' && (
         <div className="space-y-3" data-testid="organizacion-pantalla">
           <div data-testid="organizacion-secciones">
-            <Subtabs value={org} onChange={setOrg} items={pestanasConIconos(ORG_SECCIONES, ORG_ICONOS, { peligro: 'peligro' })} ariaLabel="Secciones de Organización" className="[&>button]:min-h-11 md:[&>button]:min-h-9" />
+            <Subtabs value={org} onChange={(next) => { setOrg(next); if (new URLSearchParams(location.search).has('org')) navigate(location.pathname, { replace: true }) }} items={pestanasConIconos(seccionesOrg, ORG_ICONOS)} ariaLabel="Secciones de Negocio" className="[&>button]:min-h-11 md:[&>button]:min-h-9" />
           </div>
           {org === 'datos' && (
             <General tenant={account?.tenant} onIrANumeracion={() => setOrg('numeracion')} onReauthValid={(validUntil) => setAccount(current => current ? { ...current, reauthValidUntil: validUntil } : current)} onTenantChange={(cambios) => setAccount(current => current ? { ...current, tenant: { ...current.tenant, ...cambios } } : current)} />
           )}
-          {org === 'modulos' && <TiendaModulos />}
           {org === 'portal' && <PortalClientes />}
-          {org === 'notificaciones' && <Notificaciones />}
           {org === 'plan' && <PlanFacturacion />}
           {org === 'identidad' && esDueno && <Card data-config-anchor="logo" className="space-y-3">
           <div>
@@ -346,7 +360,13 @@ export default function Config({ seccion = 'organizacion' } = {}) {  const { ses
           <p className="text-xs text-mute">Los pedidos ya creados conservan su número; los nuevos siguen esta secuencia.</p>
         </Card>}
           {org === 'politicas' && esDueno && <Politicas />}
-          {org === 'peligro' && <>
+        </div>
+      )}
+      {/* Zona de peligro: archivar o eliminar la empresa. Vive al final de
+          Mi cuenta, lejos de los ajustes de todos los días. */}
+      {seccion === 'peligro' && esDueno && (
+        <div className="space-y-3" data-testid="zona-peligro">
+        <h2 className="pt-2 text-xs font-semibold uppercase tracking-wider text-bad">Zona de peligro</h2>
         <Card data-config-anchor="peligro" className="space-y-3 border-bad/30"><div><h2 className="font-semibold text-bad">Archivar empresa</h2><p className="mt-1 text-sm text-mute">No borra ventas ni historial. Cierra sesiones y bloquea el acceso hasta restaurarla con correo, contraseña y la confirmación RESTORE, durante los 30 días posteriores al archivado.</p></div><Input aria-label="Motivo de archivado" value={archiveReason} onChange={event => setArchiveReason(event.target.value)} placeholder="Motivo del archivado (mínimo 10 caracteres)" /><Button variant="outline" onClick={() => setConfirmar({ tipo: 'archivar' })} disabled={busy || archiveReason.trim().length < 10 || !account?.reauthValidUntil} className="border-bad/50 text-bad hover:bg-bad/10">Archivar empresa</Button></Card>
 
         {esDueno && <Card className="space-y-3 border-bad/30"><div><h2 className="font-semibold text-bad">Eliminar empresa definitivamente</h2><p className="mt-1 text-sm text-mute">Borra la empresa y todo su historial: ventas, clientes, pagos, stock, integrantes y auditoría. No se puede deshacer ni recuperar. Si solo querés dejar de usarla por un tiempo, usá <b className="text-fore">Archivar empresa</b>: se conserva todo y podés restaurarla.</p></div><Button variant="outline" onClick={() => { setFailure(''); setEliminarAbierto(true) }} disabled={busy || !account?.reauthValidUntil} className="border-bad/50 text-bad hover:bg-bad/10">Eliminar empresa</Button></Card>}
@@ -362,14 +382,13 @@ export default function Config({ seccion = 'organizacion' } = {}) {  const { ses
             {account?.reauthValidUntil ? (
               <p className="text-xs text-ok">Acciones sensibles habilitadas hasta {fmtDate(account.reauthValidUntil)}.</p>
             ) : (
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-                <PasswordInput aria-label="Contraseña para reautenticar" value={password} onChange={event => setPassword(event.target.value)} placeholder="Contraseña de la empresa" className="min-w-0 sm:w-56" />
+              <div className="flex w-full flex-col gap-2 sm:flex-row">
+                <PasswordInput aria-label="Contraseña para reautenticar" value={password} onChange={event => setPassword(event.target.value)} placeholder="Contraseña de la empresa" className="min-w-0 flex-1" />
                 <Button type="submit" disabled={busy || !password}>Verificar contraseña</Button>
               </div>
             )}
           </form>
         )}
-          </>}
         </div>
       )}
       {seccion === 'comercial' && (
@@ -491,7 +510,7 @@ function SeccionInvitaciones() {
           <p className="text-sm text-mute">Elegí tu PIN de 4 a 6 dígitos para entrar a esta tienda. Podés usar el mismo que en tu tienda actual.</p>
           <PinInput autoFocus length={6} value={pin} onChange={(next) => { setPin(next); setError('') }} />
           {error && <Aviso tono="error">{error}</Aviso>}
-          <Button type="submit" className="w-full" disabled={busy || pin.length < 4}>{busy ? 'Aceptando…' : 'Aceptar invitación'}</Button>
+          <FormActions><Button type="submit" disabled={busy || pin.length < 4}>{busy ? 'Aceptando…' : 'Aceptar invitación'}</Button></FormActions>
         </form>
       </Modal>
     </Card>

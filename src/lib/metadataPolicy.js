@@ -49,6 +49,9 @@ const protectedSections = {
   '/configuracion/roles': 'Roles y permisos',
   '/configuracion/historial': 'Historial',
   '/configuracion/negocio': 'Negocio',
+  '/configuracion/modulos': 'Módulos',
+  '/configuracion/ventas-cobros': 'Ventas y cobros',
+  '/configuracion/mensajes': 'Mensajes y avisos',
   '/configuracion/sucursales': 'Sucursales',
   '/configuracion/impresoras': 'Impresoras',
   '/configuracion/impresion': 'Estado de impresión',
@@ -74,6 +77,7 @@ const protectedSections = {
   '/finanzas/gastos': 'Gastos',
   '/finanzas/bancos': 'Bancos y cuentas',
   '/finanzas/conciliacion': 'Conciliación',
+  '/finanzas/verificacion-dia': 'Verificación',
   '/finanzas/creditos': 'Créditos',
   '/finanzas/cuotas': 'Cuotas',
   '/finanzas/comisiones': 'Comisiones',
@@ -101,6 +105,7 @@ const protectedSections = {
   '/inventario/eliminados': 'Eliminados',
   // #303: administración de la lista por modelo y las fotos del comparador.
   '/centro-control': 'Centro de Control',
+  '/biblioteca': 'Biblioteca de objetos',
 }
 
 function normalizePathname(pathname = '/') {

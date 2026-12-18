@@ -1,14 +1,19 @@
 import { leerDemo, guardarDemo } from './demoStorage.js'
+import { getDemoPreferencias } from './demo/preferencias.js'
 import { identidadesFacturacionDemo } from './demoBillingIdentities.js'
 import { formatGs } from '../utils/moneda.js'
 import { codigoPedido, totalesPedido } from '../utils/pedido.js'
 import { etiquetaServicio } from './estadosServicio.js'
 import { IMEIS_DEMO_FICTICIOS as AUR_SERIALES } from './demo/iphones.js'
 import { pedidosDemoDeCliente } from './demo/ventas.js'
+import { eventosClienteDemo } from './demo/historiaCliente.js'
+import { ORDENES_TALLER_DEMO } from './demo/taller.js'
 import { analiticaDePedidos } from './customerAggregates.js'
+import { diaDemo } from './demo/reloj.js'
 // Datos ficticios del modo demo para Clientes (#189/#194). Nada de esto sale
-// del navegador: los seeds se muestran siempre y lo que se crea se guarda en
-// localStorage. La ficha, la cronología y el portal se arman con estos datos
+// del navegador: los seeds se combinan con lo creado o editado en
+// memoria contextual de la pestaña. Al recargar/resetear vuelve el seed.
+// La ficha, la cronología y el portal se arman con estos datos
 // para que la demo se vea completa sin pegarle al API real.
 
 const KEY = 'mobos:demo-customers:v1'
@@ -16,7 +21,7 @@ const hoy = () => new Date()
 const haceDias = (dias) => new Date(hoy().getTime() - dias * 86400000).toISOString()
 const usuarioDemo = (nombre = 'Equipo demo') => ({ id: 'demo-user', name: nombre })
 
-const EVENTOS = (customer) => [
+const EVENTOS_LUCIA = (customer) => [
   { id: 'demo-e1', type: 'customer', action: 'Cliente creado', createdAt: customer.createdAt, user: usuarioDemo('Dueño demo'), detail: 'Alta en el mostrador' },
   { id: 'demo-e2', type: 'order', action: 'Pedido creado', createdAt: haceDias(12), user: usuarioDemo('Diego López'), detail: 'Pedido MOB #0008 · Gs 3.000.000 · Pendiente' },
   { id: 'demo-e3', type: 'payment', action: 'Pago confirmado', createdAt: haceDias(10), user: usuarioDemo('Caja demo'), detail: 'Pedido MOB #0008 · Gs 1.500.000 · CASH' },
@@ -26,6 +31,10 @@ const EVENTOS = (customer) => [
   { id: 'demo-e7', type: 'warranty', action: 'Garantía registrada', createdAt: haceDias(3), user: usuarioDemo('Taller demo'), detail: 'iPhone 15 · serial DEMO-FERNANDEZ · En diagnóstico' },
   { id: 'demo-e8', type: 'audit', action: 'Tipo de cliente actualizado', label: 'Tipo de cliente actualizado', createdAt: haceDias(2), user: usuarioDemo('Ana Giménez'), detail: 'Campos: Tipo de cliente' },
 ]
+
+// El resto de la cronología (pedidos, pagos, entregas, cuotas, mensajes, garantías, taller) se deriva
+// de la ficha en `demo/historiaCliente.js`; acá solo quedan las decisiones de gerencia de Lucía.
+const EVENTOS = (customer) => (customer.id === 'demo-cliente-lucia' ? EVENTOS_LUCIA(customer).filter((evento) => evento.type === 'audit') : [])
 
 const ANALITICA_VACIA = { ordersCount: 0, totalPyg: 0, avgTicketPyg: 0, purchasesPerMonth: 0, spendPerMonthPyg: 0, frequencyDays: null, antiguedadDias: 0, byMonth: [], topProducts: [], topModels: [], topCategories: [], topMonths: [], topWeekdays: [], statement: [] }
 
@@ -270,6 +279,7 @@ const clienteExtra = (id, nombres, documento, telefono, ciudad, opciones = {}) =
   // Un mayorista con RUC no está exento: el flag se pasa explícito (el seed de
   // Carlos es el caso exento). Antes se marcaba exento a todo mayorista.
   taxExempt: opciones.exento === true,
+  acceptsWhatsappMarketing: opciones.consentimiento !== false,
   tags: opciones.tags || [],
   pricingTier: opciones.tier || 'RETAIL',
   creditLimitPyg: opciones.credito || 0,
@@ -315,6 +325,20 @@ SEED_DEMO_CLIENTES.push(
   clienteExtra('demo-cliente-derlis', 'Derlis Giménez', '3.665.432', '0972300888', 'Itauguá', { tags: ['ocasional'], credito: 500000, dias: 7 }),
   clienteExtra('demo-cliente-mirta', 'Mirta Samaniego', '2.456.789', '0987300999', 'Villa Elisa', { tags: ['nuevo'] }),
   clienteExtra('demo-cliente-lorena', 'Lorena Servín', '5.112.667', '0974300123', 'Ñemby', { tags: ['frecuente'] }),
+  // Cartera dormida: alimenta las Campañas de recompra (inactivos y mayoristas
+  // dormidos). Las fechas son relativas a «hoy» y no envejecen.
+  clienteExtra('demo-cliente-rosana', 'Rosana Viveros', '3.445.120', '0981400111', 'Asunción', { tags: ['recompra'], pedidos: [
+    pedido({ id: 'demo-rosana-p-1', numero: 'MOB-0211', total: 2750000, dias: 232, entrega: 'RETIRO', pagos: [{ amountPyg: 2750000, method: 'CASH' }], items: [{ id: 'demo-rosana-i-1', description: 'iPhone 12 · 256 GB', quantity: 1, model: 'iPhone 12', category: 'Celulares', serials: [AUR_SERIALES[2]] }] }),
+  ] }),
+  clienteExtra('demo-cliente-cristian', 'Cristian Ayala', '4.001.778', '0972400222', 'Luque', { tags: ['recompra'], pedidos: [
+    pedido({ id: 'demo-cristian-p-1', numero: 'MOB-0160', total: 1850000, dias: 318, entrega: 'RETIRO', pagos: [{ amountPyg: 1850000, method: 'TRANSFER' }], items: [{ id: 'demo-cristian-i-1', description: 'AirPods Pro 2 USB-C', quantity: 1, model: 'AirPods Pro 2', category: 'Audio', serials: [] }] }),
+  ] }),
+  clienteExtra('demo-cliente-celulares-este', 'Celulares del Este S.R.L.', '80055512-3', '0983400333', 'Ciudad del Este', { tags: ['volumen'], tier: 'WHOLESALE', credito: 6000000, dias: 30, facturaA: 'Celulares del Este S.R.L.', facturaDoc: '80055512-3', pedidos: [
+    pedido({ id: 'demo-este-p-1', numero: 'MOB-0240', total: 18400000, dias: 128, entrega: 'DELIVERY', pagos: [{ amountPyg: 10000000, method: 'TRANSFER' }, { amountPyg: 8400000, method: 'CASH' }], items: [{ id: 'demo-este-i-1', description: 'iPhone 13 · 128 GB', quantity: 6, model: 'iPhone 13', category: 'Celulares', serials: [] }] }),
+  ] }),
+  clienteExtra('demo-cliente-import-tech', 'Import Tech Paraguay S.A.', '80061234-5', '0984400444', 'San Lorenzo', { tags: ['volumen', 'factura'], tier: 'WHOLESALE', credito: 12000000, dias: 30, facturaA: 'Import Tech Paraguay S.A.', facturaDoc: '80061234-5', pedidos: [
+    pedido({ id: 'demo-import-p-1', numero: 'MOB-0233', total: 24500000, dias: 166, entrega: 'DELIVERY', pagos: [{ amountPyg: 24500000, method: 'TRANSFER' }], items: [{ id: 'demo-import-i-1', description: 'iPhone 14 · 128 GB', quantity: 7, model: 'iPhone 14', category: 'Celulares', serials: [] }] }),
+  ] }),
 )
 
 
@@ -338,6 +362,14 @@ const historial = (cliente, cantidad, salto = 83, arranque = 24) => Array.from({
     items: [{ id: `${cliente}-i-${i + 1}`, description: descripcion, quantity: 1, model: modelo, category: categoria, serials: [AUR_SERIALES[(cliente.length + i) % AUR_SERIALES.length]] }],
   })
 })
+// Órdenes de taller de la demo en la ficha de su cliente (misma fuente que el taller).
+const servicioDeFila = (fila) => ({ id: fila.id, serviceNumber: fila.serviceNumber, device: fila.device, serviceName: fila.serviceName, serial: fila.serial, status: fila.status, receivedAt: fila.receivedAt, deliveredAt: fila.deliveredAt || null, diagnosis: fila.diagnosis, pricePyg: fila.pricePyg, technicianName: fila.technicianName })
+for (const cliente of SEED_DEMO_CLIENTES) {
+  const propios = cliente.demoProfile.services || []
+  if (propios.length) continue // las fichas con órdenes propias (seed) conservan su detalle
+  const nuevos = ORDENES_TALLER_DEMO.filter((fila) => fila.customerId === cliente.id).map(servicioDeFila)
+  if (nuevos.length) cliente.demoProfile.services = nuevos
+}
 for (const cliente of SEED_DEMO_CLIENTES) {
   // #324: si el cliente tiene ventas en la fuente canónica, sus pedidos son
   // esos (los mismos que ve el POS y el comprobante). El resto conserva su
@@ -355,7 +387,14 @@ for (const cliente of SEED_DEMO_CLIENTES) {
 // desde la ficha y las aperturas del link público. Las filas viven en memoria
 // de la pestaña (mismo criterio que el resto de la demo: al recargar se vuelve
 // al seed); los seeds son el ejemplo visible.
-const informesVistos = new Map()
+const INFORMES_KEY = 'mobos:demo-customer-report-shares:v1'
+const informesVistos = () => {
+  try {
+    const value = JSON.parse(leerDemo(INFORMES_KEY, { demo: true }) || '{}')
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch { return {} }
+}
+const guardarInformeVisto = (clave, fila) => guardarDemo(INFORMES_KEY, JSON.stringify({ ...informesVistos(), [clave]: fila }), { demo: true })
 
 const claveSerial = (serial) => String(serial || '').trim().toUpperCase()
 const mascaraSerial = (serial) => {
@@ -388,12 +427,12 @@ const SEED_INFORMES_DEMO = (() => {
 /** Fila de seguimiento demo (lo de la sesión manda sobre el ejemplo del seed). */
 export function filaInformeDemo(serial) {
   const clave = claveSerial(serial)
-  return informesVistos.get(clave) || SEED_INFORMES_DEMO[clave] || null
+  return informesVistos()[clave] || SEED_INFORMES_DEMO[clave] || null
 }
 
 /** Filas de seguimiento de un cliente (la ficha las mapea por serial). */
 export function filasInformeDemo(clienteId) {
-  const claves = new Set([...Object.keys(SEED_INFORMES_DEMO), ...informesVistos.keys()])
+  const claves = new Set([...Object.keys(SEED_INFORMES_DEMO), ...Object.keys(informesVistos())])
   return [...claves].map((clave) => filaInformeDemo(clave)).filter((fila) => fila && String(fila.customerId) === String(clienteId))
 }
 
@@ -411,7 +450,7 @@ export function registrarInformeDemo(clienteId, { serial, canal = 'WHATSAPP' } =
     channel: canal,
     sharedAt: new Date().toISOString(),
   }
-  informesVistos.set(clave, fila)
+  guardarInformeVisto(clave, fila)
   return fila
 }
 
@@ -436,7 +475,7 @@ export function registrarVistoInformeDemo(clienteId, serial, { canal } = {}) {
     lastViewedAt: ahora,
     viewCount: Number(actual?.viewCount || 0) + 1,
   }
-  informesVistos.set(clave, fila)
+  guardarInformeVisto(clave, fila)
   return fila
 }
 
@@ -497,7 +536,7 @@ export function eventosServicioDemo(cliente) {
 
 export function clientesDemoGuardados() {
   try {
-    const stored = JSON.parse(leerDemo(KEY) || '[]')
+    const stored = JSON.parse(leerDemo(KEY, { demo: true }) || '[]')
     return Array.isArray(stored) ? stored : []
   } catch {
     return []
@@ -505,9 +544,7 @@ export function clientesDemoGuardados() {
 }
 
 export function guardarClienteDemo(customer) {
-  const lista = [...clientesDemoGuardados(), customer]
-  guardarDemo(KEY, JSON.stringify(lista))
-  return customer
+  return actualizarClienteDemo(customer)
 }
 
 // Perfil que consume la ficha en modo demo: mismos campos que el API, con
@@ -534,8 +571,11 @@ export function buildDemoProfile(customer = {}, { empresaId } = {}) {
 }
 
 export function buildDemoTimeline(customer = {}) {
-  const base = Array.isArray(customer.demoProfile?.timeline) ? customer.demoProfile.timeline : EVENTOS(customer)
-  return [...base, ...eventosInformeDemo(customer.id), ...eventosServicioDemo(customer)].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+  const guardados = Array.isArray(customer.demoProfile?.timeline) ? customer.demoProfile.timeline : EVENTOS(customer)
+  const vistos = new Set()
+  return [...guardados, ...eventosClienteDemo(customer), ...eventosInformeDemo(customer.id), ...eventosServicioDemo(customer)]
+    .filter((evento) => evento?.id && !vistos.has(evento.id) && vistos.add(evento.id))
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
 }
 
 export function buildDemoAnalytics(customer = {}) {
@@ -553,7 +593,7 @@ export function clienteDeTokenDemo(token) {
   const partes = String(token || '').replace(/^demo-/, '').split('-')
   const nivel = partes.pop()
   const id = partes.join('-')
-  const cliente = SEED_DEMO_CLIENTES.find((row) => row.id === id) || clientesDemoGuardados().find((row) => row.id === id) || null
+  const cliente = buscarClienteDemo(id)
   return { cliente, nivel: nivel === 'completo' ? 'completo' : 'rapido' }
 }
 
@@ -600,8 +640,10 @@ function trackingDemo(order) {
 
 // Payload con la forma de /api/portal/:token (cuenta por QR).
 export function demoCuentaPayload(token) {
-  const { cliente, nivel } = clienteDeTokenDemo(token)
-  if (!cliente) return null
+  const { cliente: encontrada, nivel } = clienteDeTokenDemo(token)
+  if (!encontrada) return null
+  const cliente = JSON.parse(JSON.stringify(encontrada))
+  let marcoVisto = false
   const orders = cliente.demoProfile?.orders || []
   const conSaldo = orders.filter((order) => Number(order.pendingPyg || 0) > 0).map((order) => ({ orderNumber: order.orderNumber, dueAt: haceDias(-6), pendingPyg: order.pendingPyg }))
   // Pagos (#240/#213 → portal): cada pedido trae sus movimientos (divididos y
@@ -613,13 +655,13 @@ export function demoCuentaPayload(token) {
   const pagosDemo = orders
     .flatMap((order, indice) => pagosDeOrden(order, indice).map((pago) => ({ ...pago, orderNumber: order.orderNumber })))
     .sort((a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime())
-  return {
+  const payload = {
     level: nivel,
     company: { name: 'Aurora Móviles', logo: false },
     customer: { name: cliente.name, ...(cliente.publicNote ? { publicNote: cliente.publicNote } : {}) },
     balancePyg: saldoDeuda(cliente),
     // Tus beneficios (#240 → portal): saldo a favor y puntos del cliente.
-    saldoFavorPyg: Number(cliente.saldoFavorPyg || 0),
+    saldoFavorPyg: getDemoPreferencias().portal.showStoreCredit ? Number(cliente.saldoFavorPyg || 0) : 0,
     puntosPyg: Number(cliente.puntosPyg || 0),
     // Reservas (#240 → portal): equipos guardados a nombre del cliente.
     reservas: (cliente.reservas || []).map((reserva) => ({
@@ -666,7 +708,7 @@ export function demoCuentaPayload(token) {
     // el visto se marca al abrir la cuenta (en memoria, como el resto de demo).
     mensajes: (cliente.demoProfile?.notices || []).map((aviso) => {
       const nuevo = !aviso.firstViewedAt
-      if (nuevo) aviso.firstViewedAt = new Date().toISOString()
+      if (nuevo) { aviso.firstViewedAt = new Date().toISOString(); marcoVisto = true }
       return { content: aviso.content, createdAt: aviso.createdAt, nuevo }
     }),
     informes: orders.flatMap((order) => (order.items || []).flatMap((item) => (item.serials || []).map((serial) => ({ serial, model: item.description, orderNumber: order.orderNumber })))),
@@ -702,6 +744,8 @@ export function demoCuentaPayload(token) {
       addresses: cliente.addresses || [],
     } : {}),
   }
+  if (marcoVisto) actualizarClienteDemo(cliente)
+  return payload
 }
 
 // Payload con la forma de /api/public/portal/:token (vitrina).
@@ -713,44 +757,53 @@ export function demoVitrinaPayload(token) {
     nivel,
     tienda: { nombre: 'Aurora Móviles', tieneLogo: false },
     cliente: { nombre: cliente.name, ...(cliente.publicNote ? { notaPublica: cliente.publicNote } : {}) },
-    saldoFavorPyg: 0,
-    puntosPyg: 0,
+    saldoFavorPyg: getDemoPreferencias().portal.showStoreCredit ? Number(cliente.saldoFavorPyg || 0) : 0,
+    puntosPyg: Number(cliente.puntosPyg || 0),
     // Seguimiento de la entrega (#240 → portal): los pasos del método, igual
     // que la cuenta completa.
     pedidos: orders.map((order) => ({ numero: order.orderNumber, fecha: order.createdAt, estado: order.status, fulfillmentStatus: order.fulfillmentStatus || 'DELIVERED', tracking: trackingDemo(order), totalPyg: order.totalPyg, saldoPyg: order.pendingPyg })),
-    garantias: [],
+    // Garantías activas solo en el nivel completo (como el portal real).
+    garantias: nivel === 'completo'
+      ? (cliente.demoProfile?.warranties || []).map((garantia) => ({ producto: garantia.description, estado: garantia.status, serial: garantia.serial, venceAt: garantia.expiresAt || null }))
+      : [],
   }
 }
 
 /** Cartera completa de la demo: seeds (#194) + lo creado en esta pestaña (#201). */
 export function listarClientesDemo() {
-  return [...SEED_DEMO_CLIENTES, ...clientesDemoGuardados()]
+  const byId = new Map(SEED_DEMO_CLIENTES.map(customer => [customer.id, customer]))
+  for (const customer of clientesDemoGuardados()) {
+    if (!customer || typeof customer.id !== 'string' || !customer.id) continue
+    byId.set(customer.id, { ...byId.get(customer.id), ...customer })
+  }
+  return [...byId.values()]
 }
 
-/** Busca un cliente demo por id (seeds primero, igual que el portal). */
+/** Busca la ficha canónica: los cambios contextuales tienen prioridad al seed. */
 export function buscarClienteDemo(id) {
   return listarClientesDemo().find((row) => String(row.id) === String(id)) || null
 }
 
-/** Guarda un cliente demo sin duplicar por id (reemplaza si ya existe). */
+/** Upsert contextual por id, preservando los datos del seed sin mutarlo. */
 export function actualizarClienteDemo(customer) {
-  const lista = clientesDemoGuardados()
-  const siguiente = lista.some((row) => row.id === customer.id)
-    ? lista.map((row) => (row.id === customer.id ? customer : row))
-    : [...lista, customer]
-  guardarDemo(KEY, JSON.stringify(siguiente))
-  return customer
+  if (!customer || typeof customer.id !== 'string' || !customer.id.trim()) throw new Error('La ficha demo necesita un identificador.')
+  const guardado = { ...buscarClienteDemo(customer.id), ...customer }
+  const byId = new Map(clientesDemoGuardados().filter(row => row?.id).map(row => [row.id, row]))
+  byId.set(guardado.id, guardado)
+  guardarDemo(KEY, JSON.stringify([...byId.values()]), { demo: true })
+  return JSON.parse(JSON.stringify(guardado))
 }
 
 /**
  * Registra una venta demo en la ficha del cliente (#160/#194): la vista por
  * actividad reciente, los agregados (#221), la ficha y el portal leen los
  * pedidos del cliente, así que la venta se refleja igual que en la cuenta real.
- * Los seeds viven en la memoria de la pestaña: el objeto mutado es el que leen
- * lista, ficha y portal.
+ * El updater contextual conserva los cambios para lista, ficha y portal sin
+ * mutar el seed; reset y recarga vuelven a los ejemplos originales.
  */
 export function registrarPedidoDemoDeVenta(clienteId, venta = {}) {
-  const cliente = buscarClienteDemo(clienteId)
+  const encontrado = buscarClienteDemo(clienteId)
+  const cliente = encontrado ? JSON.parse(JSON.stringify(encontrado)) : null
   if (!cliente) return null
   const pedido = pedidoDesdeVenta(venta)
   const demo = cliente.demoProfile || (cliente.demoProfile = {})
@@ -764,7 +817,7 @@ export function registrarPedidoDemoDeVenta(clienteId, venta = {}) {
     detail: `Pedido ${codigoPedido(pedido.orderNumber) || 'Demo'} · ${formatGs(pedido.totalPyg)} · ${pedido.pendingPyg > 0 ? 'Pendiente' : 'Pagado'}`,
   }
   demo.timeline = [evento, ...(Array.isArray(demo.timeline) ? demo.timeline : EVENTOS(cliente))].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-  if (!SEED_DEMO_CLIENTES.some((row) => row.id === cliente.id)) actualizarClienteDemo(cliente)
+  actualizarClienteDemo(cliente)
   return pedido
 }
 
@@ -779,7 +832,8 @@ export function sincronizarPedidoDemoConVenta(venta = {}) {
   const clienteId = venta.clienteId || venta.customer?.id
   const numero = venta.orderNumber || venta.numero
   if (!clienteId || !numero) return false
-  const cliente = buscarClienteDemo(clienteId)
+  const encontrado = buscarClienteDemo(clienteId)
+  const cliente = encontrado ? JSON.parse(JSON.stringify(encontrado)) : null
   const pedido = (cliente?.demoProfile?.orders || []).find((row) => row.orderNumber === numero)
   if (!pedido) return false
   const { pagado } = totalesPedido(venta)
@@ -788,7 +842,7 @@ export function sincronizarPedidoDemoConVenta(venta = {}) {
   pedido.collectedPyg = cobrado
   pedido.pendingPyg = Math.max(0, (Number(pedido.totalPyg) || 0) - cobrado)
   if (pedido.status !== 'CANCELLED') pedido.status = pedido.pendingPyg > 0 ? 'PENDING' : 'COMPLETED'
-  if (!SEED_DEMO_CLIENTES.some((row) => row.id === cliente.id)) actualizarClienteDemo(cliente)
+  actualizarClienteDemo(cliente)
   return true
 }
 
@@ -797,7 +851,8 @@ export function sincronizarPedidoDemoConVenta(venta = {}) {
  * (#240/#194): compartir el informe del equipo, etc. Solo en el navegador.
  */
 export function registrarInteraccionDemo(clienteId, { accion, detalle, tipo = 'note' } = {}) {
-  const cliente = buscarClienteDemo(clienteId)
+  const encontrado = buscarClienteDemo(clienteId)
+  const cliente = encontrado ? JSON.parse(JSON.stringify(encontrado)) : null
   if (!cliente) return null
   const demo = cliente.demoProfile || (cliente.demoProfile = {})
   const evento = {
@@ -809,8 +864,19 @@ export function registrarInteraccionDemo(clienteId, { accion, detalle, tipo = 'n
     detail: detalle || '',
   }
   demo.timeline = [evento, ...(Array.isArray(demo.timeline) ? demo.timeline : EVENTOS(cliente))].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-  if (!SEED_DEMO_CLIENTES.some((row) => row.id === cliente.id)) actualizarClienteDemo(cliente)
+  actualizarClienteDemo(cliente)
   return evento
+}
+
+/**
+ * La venta del POS trae el día como clave (AAAA-MM-DD): la ficha necesita un
+ * instante. Hoy es «ahora» (la venta queda la más reciente del cliente); otro
+ * día, mediodía de Paraguay.
+ */
+function instanteDeVenta(fecha) {
+  if (!fecha) return new Date().toISOString()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha))) return fecha
+  return fecha === diaDemo(0) ? new Date().toISOString() : `${fecha}T15:00:00.000Z`
 }
 
 /** Forma canónica de un pedido demo (misma que los seeds). */
@@ -832,7 +898,7 @@ function pedidoDesdeVenta({ numero = '', total = 0, pagado = 0, fecha, items = [
     totalPyg,
     collectedPyg,
     pendingPyg,
-    createdAt: fecha || new Date().toISOString(),
+    createdAt: instanteDeVenta(fecha),
     status: estado || (pendingPyg > 0 ? 'PENDING' : 'COMPLETED'),
     // Una venta del mostrador queda «En preparación» hasta que el vendedor
     // confirma que el cliente ya se llevó el producto (nunca se marca sola).

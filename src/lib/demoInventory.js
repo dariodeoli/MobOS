@@ -6,6 +6,7 @@
 // costos vienen en USD (con cotización) o en Gs, como en la app real.
 import { EQUIPO_DEMO, IMEIS_DEMO_FICTICIOS, IPHONES_DEMO, serialDemo } from './demo/iphones.js'
 import { PROVEEDORES_DEMO } from './demo/proveedores.js'
+import { SUCURSALES_DEMO } from './demo/empresa.js'
 import { guardarDemo, leerDemo } from './demoStorage.js'
 import { resumenInspection } from './phonecheck.js'
 import { formatGs } from '../utils/moneda.js'
@@ -14,11 +15,9 @@ const KEY = 'mobos:demo-inventory:v1'
 export const DEMO_BRANCH = 'mobos-demo-central'
 export const DEMO_BRANCH_2 = 'mobos-demo-villa-morra'
 
-const SUCURSALES = [
-  { id: DEMO_BRANCH, name: 'Casa Central', city: 'Asunción', isActive: true },
-  { id: DEMO_BRANCH_2, name: 'Sucursal Villa Morra', city: 'Asunción', isActive: true },
-  { id: 'mobos-demo-luque', name: 'Sucursal Luque', city: 'Luque', isActive: true },
-]
+// Una sola fuente para las sucursales de la demo: las de `empresa.js` (con
+// dirección, ciudad y contacto), que también ve Configuración → Sucursales.
+const SUCURSALES = SUCURSALES_DEMO.map(({ id, name, address, city, department, phone, instagram }) => ({ id, name, address, city, department, phone, instagram, isActive: true }))
 
 const UBICACIONES = [
   { id: 'demo-ubic-deposito-1', branchId: DEMO_BRANCH, name: 'Depósito 1', code: 'D1', color: '#60a5fa', icon: 'DEPOSITO', isActive: true },
@@ -90,6 +89,8 @@ function unidad(producto, indice) {
     notes: NOTAS_DEMO[indice] || '',
     createdAt: hace(indice <= ESTADOS.length ? 30 - indice : 30 + indice - ESTADOS.length),
     lastVerifiedBy: indice % 4 === 0 ? verificadorDeDemo(indice) : null,
+    // Inspección del taller: los verificados con grado B quedan «Verificado» en el rack; con grado A y costo, «Listo para vender».
+    ...(indice % 4 === 0 ? { inspection: indice % 8 === 4 ? { puntaje: 82, grado: 'B', bateriaSalud: condicion === 'NEW' ? 100 : 80 + (indice % 16) } : { puntaje: 96, grado: 'A', bateriaSalud: condicion === 'NEW' ? 100 : 80 + (indice % 16) } } : {}),
     // #219: la demo espeja la forma real (`lastVerifiedAt` es lo que leen la
     // fila y la ficha); `verifiedAt` queda por compatibilidad.
     lastVerifiedAt: indice % 4 === 0 ? hace(indice % 10, 15) : null,
@@ -125,15 +126,35 @@ function seed() {
     catalogMode: 'apple',
     stock: 0,
   }))
+  const units = Array.from({ length: 62 }, (_, i) => unidad(productos[i % productos.length], i + 1))
+  // Dos equipos dados de baja (recuperables, fuera de los 60 activos) para que «Eliminados» no quede vacío.
+  Object.assign(units[60], { removedAt: hace(4, 12), removedReason: 'Pantalla dañada sin reparación económica' })
+  Object.assign(units[61], { removedAt: hace(9, 16), removedReason: 'Cargado dos veces por error' })
+  const lineasDe = (lista) => [...lista.reduce((mapa, unit) => {
+    const linea = mapa.get(unit.productId) || { id: `demo-linea-${unit.id}`, productId: unit.productId, productName: unit.product?.nombre, quantity: 0, serials: [] }
+    linea.quantity += 1; linea.serials.push(unit.serial)
+    return mapa.set(unit.productId, linea)
+  }, new Map()).values()]
+  const enTransito = units.filter(unit => unit.status === 'IN_TRANSIT')
+  const recibidas = units.filter(unit => unit.branchId === DEMO_BRANCH_2 && unit.status === 'AVAILABLE').slice(0, 2)
+  const traslado = (id, extra, lineas) => ({
+    id, sourceBranchId: DEMO_BRANCH, destinationBranchId: DEMO_BRANCH_2, destinationLocationId: null, notes: '', aexGuide: '',
+    dispatchedById: 'demo-user', dispatchedBy: { id: 'demo-user', name: 'Hernán Acosta' }, receivedById: null, receivedBy: null,
+    publicToken: `demo-remito-${id}`, lines: lineas, ...extra,
+  })
+  const transfers = [
+    ...(enTransito.length ? [traslado('demo-transfer-seed-1', { createdAt: hace(3, 15), eta: hace(-2, 12), notes: 'Reposición de vidriera Villa Morra', aexGuide: 'AEX-004711', receivedAt: null }, lineasDe(enTransito))] : []),
+    ...(recibidas.length ? [traslado('demo-transfer-seed-2', { createdAt: hace(14, 10), eta: hace(12, 12), receivedAt: hace(12, 14), receivedById: 'demo-user-cajera', receivedBy: { id: 'demo-user-cajera', name: 'María Benítez' }, notes: 'Lote semanal para sucursal' }, lineasDe(recibidas))] : []),
+  ]
   return {
     version: 1,
     products: productos,
-    units: Array.from({ length: 60 }, (_, i) => unidad(productos[i % productos.length], i + 1)),
+    units,
     locations: UBICACIONES.map(item => ({ ...item })),
     branches: SUCURSALES.map(item => ({ ...item })),
     suppliers: PROVEEDORES.map(item => ({ ...item })),
     reservations: [],
-    transfers: [],
+    transfers,
   }
 }
 
@@ -342,6 +363,39 @@ export function listDemoBranches() {
   return state.branches.map(item => ({ ...item, _count: { inventoryUnits: activos(state).filter(u => u.branchId === item.id).length } }))
 }
 
+// Configuración → Sucursales en la demo: alta, edición y activación sobre la
+// misma lista que usa Inventario (una sucursal nueva aparece también en los
+// filtros de stock). Mismo contrato que `POST/PATCH /api/branches`.
+const textoSucursal = (valor, max) => {
+  const texto = String(valor ?? '').trim()
+  return texto ? texto.slice(0, max) : null
+}
+
+export function saveDemoBranch(data = {}) {
+  const state = read()
+  const nombre = data.name === undefined ? undefined : String(data.name ?? '').trim()
+  if (nombre !== undefined && !nombre) throw new Error('Completá el nombre de la sucursal.')
+  if (nombre && state.branches.some(item => item.id !== data.id && item.name.toLowerCase() === nombre.toLowerCase())) throw new Error('Ya existe una sucursal con ese nombre.')
+  const campos = {}
+  if (nombre !== undefined) campos.name = nombre.slice(0, 100)
+  for (const [clave, max] of [['address', 200], ['city', 100], ['department', 100], ['phone', 40], ['instagram', 60]]) {
+    if (data[clave] !== undefined) campos[clave] = textoSucursal(data[clave], max)
+  }
+  if (typeof data.isActive === 'boolean') campos.isActive = data.isActive
+  let sucursal
+  if (data.id) {
+    sucursal = state.branches.find(item => item.id === data.id)
+    if (!sucursal) throw new Error('La sucursal ya no está disponible.')
+    Object.assign(sucursal, campos)
+  } else {
+    if (!nombre) throw new Error('Completá el nombre de la sucursal.')
+    sucursal = { id: `demo-sucursal-${Date.now().toString(36)}${state.branches.length}`, address: null, city: null, department: null, phone: null, instagram: null, ...campos, isActive: true }
+    state.branches.push(sucursal)
+  }
+  write(state)
+  return { ...sucursal }
+}
+
 export function listDemoTransfers() {
   const state = read()
   return state.transfers.map(item => ({
@@ -436,4 +490,78 @@ export function marcarUnidadesVendidasDemo({ serials = [], orderNumber = '', cus
   }
   write(state)
   return vendidas
+}
+
+// Anular un pedido en la demo devuelve sus unidades a disponibles (SOLD -> AVAILABLE)
+// y deja el evento en la cronologia de cada una, como el API real.
+export function liberarUnidadesVendidasDemo({ serials = [], orderNumber = '' } = {}) {
+  const state = read()
+  const liberadas = []
+  for (const serial of serials) {
+    const unit = porSerial(state, serial)
+    if (!unit || unit.status !== 'SOLD') continue
+    const at = new Date().toISOString()
+    unit.status = 'AVAILABLE'
+    unit.sale = null
+    unit.events = [...(unit.events || []), { id: `demo-evento-${Date.now().toString(36)}-anul-${liberadas.length}`, type: 'void', title: 'Pedido anulado', detail: `La unidad volvió a stock por la anulación de ${orderNumber || 'el pedido'}`, at }]
+    liberadas.push(snapshot(state, unit))
+  }
+  write(state)
+  return liberadas
+}
+
+// Traslados: guia AEX y ETA editables en la sesion demo.
+export function updateDemoTransfer(data = {}) {
+  const state = read()
+  const transfer = (state.transfers || []).find(item => item.id === data.id)
+  if (!transfer) throw new Error('El traslado demo no existe.')
+  if (data.aexGuide !== undefined) transfer.aexGuide = String(data.aexGuide || '').trim()
+  if (data.eta !== undefined) transfer.eta = data.eta || null
+  write(state)
+  return transfer
+}
+
+// Apartado de una unidad en transito para un cliente (asignacion futura).
+export function createDemoTransitAssignment(data = {}) {
+  const state = read()
+  const unit = state.units.find(item => item.id === data.unitId)
+  if (!unit) throw new Error('La unidad demo no existe.')
+  unit.transitAssignment = { id: `demo-apartado-${Date.now().toString(36)}`, customerId: data.customerId || null, customerName: data.customerName || '', notes: data.notes || '', createdAt: new Date().toISOString() }
+  write(state)
+  return unit.transitAssignment
+}
+
+export function updateDemoTransitAssignment(data = {}) {
+  const state = read()
+  const unit = state.units.find(item => item.transitAssignment?.id === data.id)
+  if (!unit) throw new Error('El apartado demo no existe.')
+  if (data.action === 'release') unit.transitAssignment = null
+  write(state)
+  return { id: data.id, released: true }
+}
+
+// Disponibilidad compartida entre empresas: empresas ficticias, permisos en memoria.
+const EMPRESAS_COMPARTIR_DEMO = [
+  { id: 'demo-empresa-norte', name: 'Celulares del Norte S.R.L.' },
+  { id: 'demo-empresa-iguazu', name: 'Iguazú Tech' },
+  { id: 'demo-empresa-capital', name: 'Capital Móvil' },
+]
+export function searchDemoTenants(q = '') {
+  const buscar = String(q || '').trim().toLowerCase()
+  return EMPRESAS_COMPARTIR_DEMO.filter(item => !buscar || item.name.toLowerCase().includes(buscar))
+}
+export function listDemoSharedGrants() {
+  const state = read()
+  return (state.sharedGrants || []).map(item => ({ ...item }))
+}
+export function setDemoSharedGrant({ recipientTenantId, isActive } = {}) {
+  const state = read()
+  const empresa = EMPRESAS_COMPARTIR_DEMO.find(item => item.id === recipientTenantId)
+  if (!empresa) throw new Error('La empresa demo no existe.')
+  const lista = state.sharedGrants || (state.sharedGrants = [])
+  const actual = lista.find(item => item.recipientTenant?.id === recipientTenantId)
+  if (actual) actual.isActive = Boolean(isActive)
+  else lista.unshift({ id: `demo-grant-${Date.now().toString(36)}`, recipientTenant: empresa, isActive: Boolean(isActive), createdAt: new Date().toISOString() })
+  write(state)
+  return { ok: true }
 }

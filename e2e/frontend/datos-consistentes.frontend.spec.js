@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { openShellDestination } from '../helpers/shell-navigation.js'
+import { entrarDemoComo } from '../helpers/demo.js'
 
 // #461 · datos y plata consistentes (demo frontend-only, sin backend):
 //  · «Cobrar saldo» se ve siempre en el detalle del pedido y también cobra en la demo;
@@ -15,7 +16,7 @@ async function entrar(page, rol = 'Dueño') {
   await page.route(/https:\/\//, route => route.abort())
   await page.addInitScript(() => sessionStorage.setItem('mobos:demo-guia-vista', '1'))
   await page.goto('/demo', { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: `Entrar como ${rol}`, exact: true }).click()
+  await entrarDemoComo(page, rol)
   await expect(page.getByTestId('shell')).toBeVisible()
   // La demo siembra sus ventas al entrar a una pantalla: se espera a que estén antes de leerlas.
   await openShellDestination(page, 'Inicio')
@@ -51,9 +52,9 @@ test('Cobrar saldo se ve en la demo y el detalle suma los pagos (antes: Pagado 0
   const detalle = page.locator('main')
   await expect(detalle).toContainText(`Gs ${miles(pedido.pagado)}`)
   await expect(detalle).toContainText(`Gs ${miles(pedido.pendiente)}`)
-  const cobrar = page.getByRole('button', { name: /^Cobrar saldo/ })
+  const cobrar = page.getByTestId('pedido-cobrar')
   await expect(cobrar).toBeVisible()
-  await expect(cobrar).toContainText(miles(pedido.pendiente))
+  await expect(page.getByTestId('pedido-totales-f3')).toContainText(miles(pedido.pendiente))
 
   // Cobra el saldo completo: el detalle queda pagado, sin botón y sin saldo.
   await cobrar.click()
@@ -64,7 +65,7 @@ test('Cobrar saldo se ve en la demo y el detalle suma los pagos (antes: Pagado 0
   await modal.getByRole('button', { name: 'Registrar pago' }).click()
   await expect(modal.getByTestId('pago-aviso')).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: /^Cobrar saldo/ })).toHaveCount(0)
+  await expect(page.getByTestId('pedido-cobrar')).toHaveCount(0)
 
   // La ficha del cliente dice lo mismo que el detalle: sin deuda en ese pedido.
   const enFicha = await page.evaluate(async ({ clienteId, numero }) => {

@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { ensureCobro } from '../helpers/ensure-cobro.js'
 
 // Carrito y cobro del POS de escritorio: una sola pantalla sin scroll de página,
 // pagos paso a paso, monto dentro de la tarjeta de la cuenta, USD y cotización
 // editables, «Copiar datos» con alias. Demo frontend-only (sin backend).
 const out = process.env.MOBOS_QA_OUT || '/tmp/mobos-pos-cobro-qa'
 
-async function enterPos(page, width, height, { items = 0, pagos = [] } = {}) {
+async function enterPos(page, width, height, { items = 0, pagos = [], abrir = true } = {}) {
   await page.setViewportSize({ width, height })
   await page.emulateMedia({ colorScheme: 'light' })
   await page.route('**/api/**', route =>
@@ -25,6 +26,7 @@ async function enterPos(page, width, height, { items = 0, pagos = [] } = {}) {
     : page.getByTestId('shell-lateral').getByRole('navigation', { name: 'Navegación principal', exact: true })
   await nav.getByRole('button', { name: 'Vender', exact: true }).click()
   await expect(page.getByTestId('pos-bloque-productos')).toBeVisible()
+  if (items && abrir && width >= 1024) await ensureCobro(page)
 }
 
 async function seedCart(page, cantidad, pagos) {
@@ -66,19 +68,8 @@ async function agregarPagoUsd(page, nombre = 'Caja · Dólares') {
   return fila
 }
 
-// ¿Algún contenedor que contiene al POS (o la página) se desplaza en vertical?
-const desbordes = (page) => page.evaluate(() => {
-  const res = []
-  for (let el = document.querySelector('[data-testid="pos-layout"]'); el; el = el.parentElement) {
-    const o = getComputedStyle(el).overflowY
-    const scroll = el === document.documentElement || ['auto', 'scroll'].includes(o)
-    if (scroll && el.scrollHeight > el.clientHeight + 1) res.push(`${el.tagName}.${String(el.className).slice(0, 40)}[${el.getAttribute('data-testid') || ''}] ${el.scrollHeight}>${el.clientHeight}`)
-  }
-  return res
-})
-
 for (const [width, height] of [[1280, 720], [1440, 900]]) {
-  test(`una sola pantalla a ${width}x${height}: sin scroll de página con 5 productos y 2 pagos`, async ({ page }) => {
+  test(`ticket completo a ${width}x${height}: página desplazable sin mini scroll con 5 productos y 2 pagos`, async ({ page }) => {
     await mkdir(out, { recursive: true })
     await enterPos(page, width, height, { items: 5, pagos: [pagoPyg('demo-transfer-itau', 300000), pagoPyg('demo-cash-pyg', 100000)] })
     await expect(page.getByTestId('pago-fila-1')).toBeVisible()
@@ -87,21 +78,28 @@ for (const [width, height] of [[1280, 720], [1440, 900]]) {
       alto: document.documentElement.scrollHeight, vp: window.innerHeight,
       ancho: document.documentElement.scrollWidth, anchoVp: window.innerWidth,
     }))
-    expect(medidas.alto, 'sin scroll vertical de página').toBeLessThanOrEqual(medidas.vp + 1)
-    expect(await desbordes(page), 'ningún contenedor de la página se desplaza').toEqual([])
     expect(medidas.ancho).toBeLessThanOrEqual(medidas.anchoVp)
-    // Total, pagado/pendiente y el botón de guardar quedan a la vista.
-    for (const id of ['carrito-total', 'cobro-pagado', 'cobro-pendiente']) {
-      const caja = await page.getByTestId(id).boundingBox()
-      expect(caja.y + caja.height, id).toBeLessThanOrEqual(height)
+    // Rediseño: la página no se desplaza y la lista de líneas del ticket
+    // sí lo hace por dentro; cada fila se alcanza igual.
+    await page.getByTestId('carrito-editar').click()
+    const cuerpo = page.getByTestId('pos-carrito-cuerpo')
+    await expect(cuerpo).toBeVisible()
+    const filas = cuerpo.locator('[data-estado]')
+    await expect(filas).toHaveCount(5)
+    for (const fila of await filas.all()) {
+      await fila.scrollIntoViewIfNeeded()
+      await expect(fila).toBeInViewport()
+      expect(await fila.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     }
-    const guardar = await page.getByTestId('pos-cobro').locator('button[type="submit"]').first().boundingBox()
-    expect(guardar.y + guardar.height, 'guardar dentro de la pantalla').toBeLessThanOrEqual(height)
+    await ensureCobro(page)
+    for (const id of ['carrito-total', 'cobro-pagado', 'cobro-pendiente']) {
+      await page.getByTestId(id).scrollIntoViewIfNeeded()
+      await expect(page.getByTestId(id)).toBeInViewport()
+    }
+    const guardar = page.getByTestId('pos-cobro').locator('button[type="submit"]').first()
+    await guardar.scrollIntoViewIfNeeded()
+    await expect(guardar).toBeInViewport()
     await page.screenshot({ path: `${out}/after-${width}x${height}.png` })
-    // Las listas se desplazan por dentro, no la página.
-    await page.mouse.move(width * 0.75, height / 2)
-    await page.mouse.wheel(0, 600)
-    expect(await page.evaluate(() => window.scrollY + document.body.scrollTop)).toBe(0)
   })
 }
 
@@ -198,10 +196,14 @@ test('tarjeta de transferencia: alias visible y «Copiar datos» deja un bloque 
   await fila.getByLabel('Cuenta de cobro').click()
   await page.getByRole('listbox', { name: 'Cuentas de cobro' }).getByRole('option', { name: /Itaú/ }).first().click()
   const tarjeta = fila.getByTestId('cuenta-capsula')
+  // Una fila: los datos para el cliente (alias, RUC…) salen del ⋯.
+  await expect(tarjeta.getByTestId('cuenta-capsula-datos')).toHaveCount(0)
+  await tarjeta.getByRole('button', { name: 'Más acciones del pago 1' }).click()
+  await page.getByTestId('cuenta-ver-datos').click()
   await expect(tarjeta.getByTestId('cuenta-alias')).toContainText('80012345-0')
-  await tarjeta.getByText('Ver datos para el cliente').click()
   await expect(tarjeta.getByTestId('cuenta-capsula-datos')).toContainText('Alias (RUC)')
-  await tarjeta.getByTestId('cuenta-copiar-datos').click()
+  await tarjeta.getByRole('button', { name: 'Más acciones del pago 1' }).click()
+  await page.getByTestId('cuenta-copiar-datos').click()
   const texto = await page.evaluate(() => navigator.clipboard.readText())
   const lineas = texto.split('\n')
   expect(lineas.slice(0, 5)).toEqual(['Titular: Aurora Móviles', 'Banco: Itaú', 'Nro de cuenta: 001-2456789', 'CI/RUC: 80012345-0', 'Alias (RUC): 80012345-0'])
@@ -210,8 +212,12 @@ test('tarjeta de transferencia: alias visible y «Copiar datos» deja un bloque 
 
 test('«Agregar nota» es un casillero, «Vender a crédito» comparte renglón con la entrega y «Listo, ir a cobrar» resume el carrito', async ({ page }) => {
   await mkdir(out, { recursive: true })
-  await enterPos(page, 1440, 900, { items: 5 })
+  await enterPos(page, 1440, 900, { items: 5, abrir: false })
   const cobro = page.getByTestId('pos-cobro')
+  await expect(cobro).toBeHidden()
+  await expect(page.getByTestId('pos-carrito-cuerpo')).toBeVisible()
+  await page.getByTestId('carrito-listo').click()
+  await expect(cobro).toBeVisible()
   await expect(page.locator('#observacion')).toHaveCount(0)
   await cobro.getByText('Agregar nota', { exact: true }).click()
   await expect(page.locator('#observacion')).toBeVisible()
@@ -221,28 +227,27 @@ test('«Agregar nota» es un casillero, «Vender a crédito» comparte renglón 
   const entrega = await page.locator('#entrega').boundingBox()
   const paga = await cobro.getByTestId('pos-paga-al-recibir').boundingBox()
   expect(Math.abs((paga.y + paga.height / 2) - (entrega.y + entrega.height / 2)), 'paga al recibir en el mismo bloque compacto que la entrega').toBeLessThan(60)
-  // Listo, ir a cobrar: la lista de productos se resume y el cobro gana altura.
-  const altoCobroAntes = (await cobro.boundingBox()).height
-  await page.getByTestId('carrito-listo').click()
+  // Listo, ir a cobrar: las líneas pasan a solo lectura (sin campos editables) y «Editar productos» vuelve.
   await expect(page.getByTestId('carrito-editar')).toBeVisible()
-  await expect(page.getByTestId('pos-carrito-cuerpo')).toBeHidden()
+  await expect(page.getByTestId('cobro-lineas')).toBeVisible()
+  await expect(page.getByTestId('pos-carrito-cuerpo').locator('input, select')).toHaveCount(0)
   await expect(page.getByTestId('carrito-total')).toContainText('Gs 900.000')
-  expect((await cobro.boundingBox()).height).toBeGreaterThanOrEqual(altoCobroAntes)
   await page.screenshot({ path: `${out}/listo-cobrar-1440.png` })
   await page.getByTestId('carrito-editar').click()
   await expect(page.getByTestId('pos-carrito-cuerpo')).toBeVisible()
 })
 
 test('divisor arrastrable: cambia el reparto catálogo/venta y se recuerda', async ({ page }) => {
-  await enterPos(page, 1440, 900, { items: 2 })
+  await enterPos(page, 1440, 900, { items: 2, abrir: false })
   const antes = (await page.getByTestId('pos-bloque-productos').boundingBox()).width
   const d = await page.getByTestId('pos-divisor').boundingBox()
   await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2)
   await page.mouse.down()
-  await page.mouse.move(d.x + 200, d.y + d.height / 2, { steps: 6 })
+  // El ticket de 440 px es el reparto por defecto: se arrastra hacia la izquierda para ensancharlo.
+  await page.mouse.move(d.x - 120, d.y + d.height / 2, { steps: 6 })
   await page.mouse.up()
   const despues = (await page.getByTestId('pos-bloque-productos').boundingBox()).width
-  expect(despues).toBeGreaterThan(antes + 100)
+  expect(despues).toBeLessThan(antes - 60)
   await page.reload()
   await expect(page.getByTestId('pos-bloque-productos')).toBeVisible()
   const recordado = (await page.getByTestId('pos-bloque-productos').boundingBox()).width
@@ -289,14 +294,14 @@ test('#487 POS demo conserva pedido multítem y saldo parcial al reabrir y cobra
   expect(persistido.pagos).toHaveLength(1)
   expect(persistido.pagos[0].monto).toBe(1000000)
   expect(persistido).toMatchObject({ filas: 1, total: 5030000, pagado: 1000000, pendiente: 4030000, estado: 'Parcial' })
-  await page.getByRole('button', { name: /^Cobrar saldo/ }).click()
+  await page.getByTestId('pedido-cobrar').click()
   const modal = page.getByRole('dialog').filter({ hasText: /^Pagos ·/ })
   await modal.getByLabel('Cuenta de destino').selectOption({ index: 1 })
   await modal.getByLabel('Monto del pago').fill('4030000')
   await modal.getByRole('button', { name: 'Registrar pago' }).click()
   await expect(modal.getByTestId('pago-aviso')).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: /^Cobrar saldo/ })).toHaveCount(0)
+  await expect(page.getByTestId('pedido-cobrar')).toHaveCount(0)
   await expect(totales).toContainText('5.030.000')
   await expect(articulos).toContainText('iPhone 15 128GB Azul')
   const final = await page.evaluate(async numero => {
@@ -316,4 +321,85 @@ test('#487 POS demo conserva pedido multítem y saldo parcial al reabrir y cobra
   expect(final.recibo).toContain('Funda MagSafe Transparente')
   expect(final.recibo).toContain('iPhone 15 128GB Azul')
   expect(final.recibo).toContain('5.030.000')
+})
+
+// Scroll de página (22-10-2026): ningún contenedor del cobro recorta su contenido ni encierra
+// el contenido en una ventana con scroll propio. Mide cada elemento del cobro contra sus
+// ancestros con overflow (hidden/clip/auto/scroll) hasta la raíz.
+async function recortesDelCobro(page, raiz, soloClip = false) {
+  return page.evaluate(([selector, soloClip]) => {
+    const base = document.querySelector(selector)
+    const fallas = []
+    for (const el of base.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue
+      for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+        const cs = getComputedStyle(a)
+        if (cs.position === 'fixed') break
+        const corta = ['hidden', 'clip'].includes(cs.overflowY)
+        const scroll = ['auto', 'scroll'].includes(cs.overflowY) && a.scrollHeight > a.clientHeight + 1
+        if (!corta && !scroll) continue
+        if (soloClip && ['auto', 'scroll'].includes(cs.overflowY)) break
+        const ar = a.getBoundingClientRect()
+        if (corta && r.bottom > ar.bottom + 1) fallas.push(`${el.dataset.testid || el.tagName + '.' + el.className.toString().slice(0, 50) + ' «' + (el.textContent || '').slice(0, 30) + '»'} (${Math.round(r.bottom)}) corta por ${a.dataset.testid || a.className.toString().slice(0, 40)} (${Math.round(ar.bottom)})`)
+        if (scroll && !soloClip && !a.matches('[data-testid="popup-cuerpo"], [role="listbox"]')) fallas.push(`${a.dataset.testid || a.className.toString().slice(0, 40)} tiene scroll interno`)
+        if (fallas.length > 8) return fallas
+      }
+    }
+    return [...new Set(fallas)]
+  }, [raiz, soloClip])
+}
+
+const TRES_PAGOS = [pagoPyg('demo-transfer-itau', 300000), pagoPyg('demo-cash-pyg', 100000), pagoPyg('demo-transfer-ueno-ahorro', 50000)]
+
+for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`cobro a ${width}x${height} con 3 pagos y la cuenta de cobro desplegada: nada recortado ni con scroll interno`, async ({ page }) => {
+    await enterPos(page, width, height, { items: 5, pagos: TRES_PAGOS })
+    const filasPago = page.locator('[data-testid^="pago-fila-"]')
+    await expect(filasPago).toHaveCount(3)
+    await page.getByTestId('pos-cobro').getByRole('button', { name: /^\+ Agregar (otro )?pago$/ }).click()
+    await expect(filasPago).toHaveCount(4)
+    await filasPago.last().getByLabel('Cuenta de cobro').click()
+    await expect(page.getByRole('listbox', { name: 'Cuentas de cobro' })).toBeVisible()
+    await page.waitForTimeout(400)
+    expect(await recortesDelCobro(page, '[data-testid="pos-layout"]')).toEqual([])
+    await page.keyboard.press('Escape')
+    // Con el cobro lleno la página se desplaza y el último control se alcanza.
+    const guardar = page.getByTestId('pos-cobro').locator('button[type="submit"]').first()
+    await guardar.scrollIntoViewIfNeeded()
+    await expect(guardar).toBeInViewport()
+  })
+}
+
+test('cobro a 390 con 3 pagos: la hoja de cobro no recorta su contenido', async ({ page }) => {
+  await enterPos(page, 390, 844, { items: 5, pagos: TRES_PAGOS })
+  await page.getByTestId('pos-barra-carrito-abrir').click()
+  await page.getByTestId('carrito-cobrar').click()
+  const hoja = page.getByTestId('cobro-movil')
+  await expect(hoja).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(await recortesDelCobro(page, '[data-testid="cobro-movil"]', true)).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('Paso 2: el resumen muestra las líneas (nombre, cantidad × precio, subtotal) en solo lectura, en escritorio y celular', async ({ page }) => {
+  await enterPos(page, 1440, 900, { items: 3 })
+  const lineas = page.getByTestId('cobro-lineas').locator('li')
+  await expect(lineas).toHaveCount(3)
+  for (const li of await lineas.all()) {
+    await expect(li).toContainText('1 × Gs 180.000')
+    await expect(li.locator('b')).not.toBeEmpty()
+    expect(await li.locator('input, select, textarea').count(), 'solo lectura').toBe(0)
+  }
+  await expect(page.getByTestId('carrito-editar')).toBeVisible()
+  await expect(page.getByTestId('carrito-total')).toContainText('Gs 540.000')
+})
+
+test('Paso 2 en celular: la hoja de cobro lista las líneas y ofrece Volver y Nueva venta', async ({ page }) => {
+  await enterPos(page, 390, 844, { items: 3 })
+  await page.getByTestId('pos-barra-carrito-abrir').click()
+  await page.getByTestId('carrito-cobrar').click()
+  await expect(page.getByTestId('cobro-movil-lineas').locator('li')).toHaveCount(3)
+  await expect(page.getByTestId('cobro-volver')).toBeVisible()
+  await expect(page.getByTestId('cobro-nueva-venta')).toBeVisible()
 })

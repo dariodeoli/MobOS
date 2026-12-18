@@ -8,6 +8,7 @@ datasource db {
 
 model Tenant {
   reconciliationDays ReconciliationDay[]
+  paymentVerificationDiscrepancies PaymentVerificationDiscrepancy[]
   deliveryTariffs DeliveryTariff[]
   deliveryTrips DeliveryTrip[]
   deliveryWeeklyCloses DeliveryWeeklyClose[]
@@ -23,6 +24,10 @@ model Tenant {
   usageSessions       UsageSession[]
   googleStoreAccesses GoogleStoreAccess[]
   memberships         TenantMembership[]
+  mcpGrants           McpClientGrant[]
+  mcpAuthorizationCodes McpAuthorizationCode[]
+  mcpAccessTokens     McpAccessToken[]
+  mcpChangePreviews   McpChangePreview[]
   promotions          Promotion[]
   logos                 TenantLogo[]
   paymentAccounts     PaymentAccount[]
@@ -57,6 +62,9 @@ model Tenant {
   unitCodePrefix      String?
   tenantSequences     TenantSequence[]
   stockArrivals       StockArrival[]
+  workSchedules       WorkSchedule[]
+  attendanceRecords   AttendanceRecord[]
+  attendanceAdjustments AttendanceAdjustment[]
   // Umbrales de autorización: gasto y compra a crédito sin autorización de
   // gerencia para los roles operativos. Null usa el default de la aplicación.
   expenseLimitPyg        BigInt?
@@ -208,6 +216,9 @@ model Account {
   memberships   TenantMembership[]
   sessions      Session[]
   appleIdentities AppleIdentity[]
+  mcpGrants           McpClientGrant[]
+  mcpAuthorizationCodes McpAuthorizationCode[]
+  mcpAccessTokens     McpAccessToken[]
 }
 
 enum MembershipRole {
@@ -322,6 +333,8 @@ model Branch {
   deliveryWeeklyCloses DeliveryWeeklyClose[]
   deliveryDailyCloses DeliveryDailyClose[]
   branchUsages UserBranchUsage[]
+  workSchedules WorkSchedule[]
+  attendanceRecords AttendanceRecord[]
   tradeInDevices TradeInDevice[]
   cashSessions   CashSession[]
   purchases      PurchaseOrder[]
@@ -387,6 +400,9 @@ model User {
   branchUsages        UserBranchUsage[]
   usageSessions       UsageSession[]
   avatar              UserAvatar?
+  workSchedules       WorkSchedule[]
+  attendanceRecords   AttendanceRecord[]
+  attendanceAdjustmentsMade AttendanceAdjustment[] @relation("AttendanceAdjuster")
   openedCashSessions  CashSession[]   @relation("CashOpenedBy")
   inventoryVerifications InventoryUnit[] @relation("InventoryUnitVerifier")
   closedCashSessions  CashSession[]   @relation("CashClosedBy")
@@ -423,6 +439,8 @@ model User {
 
   orders                         Order[]
   auditLogs                      AuditLog[]
+  mcpChangePreviews              McpChangePreview[]
+  mcpGrants                      McpClientGrant[]
   uploadedPaymentProofs          PaymentProof[]          @relation("PaymentProofUploader")
   attachmentsCreated             Attachment[]            @relation("AttachmentCreatedBy")
   verifiedPaymentReconciliations PaymentReconciliation[] @relation("PaymentReconciliationVerifier")
@@ -549,6 +567,7 @@ model Session {
   reauthenticatedAt DateTime?
   createdAt  DateTime     @default(now())
   lastSeenAt DateTime     @default(now())
+  mcpAccessTokens McpAccessToken[]
 
   @@index([tenantId, userId])
   @@index([expiresAt])
@@ -568,6 +587,8 @@ enum UserRole {
   CAJERA
   TECNICO
   REPARTIDOR
+  // Compras: abastecimiento (Por comprar, compras, lotes y recepción).
+  COMPRAS
 }
 
 enum UserStatus {
@@ -656,6 +677,14 @@ model Product {
   supplyReceptionItems SupplyReceptionItem[]
   supplyPolicies SupplyPolicy[]
   workshopParts WorkshopPart[]
+}
+
+// Tipo de reserva de una unidad RESERVED: CUSTOMER = apartada para un cliente
+// (desde Stock, hasta 24 h); CART_HOLD = retención corta del carrito del POS
+// (5 min con latido). NULL cuando la unidad no está reservada.
+enum InventoryReservationKind {
+  CUSTOMER
+  CART_HOLD
 }
 
 enum InventoryUnitStatus {
@@ -816,6 +845,11 @@ model InventoryUnit {
   reservationCustomerId String?
   reservationCustomerRef Customer? @relation("InventoryUnitReservation", fields: [reservationCustomerId], references: [id], onDelete: SetNull)
   reservedById        String?
+  reservationKind     InventoryReservationKind?
+  // Retención del carrito (CART_HOLD): carrito, equipo y arranque de la retención.
+  holdCartId          String?
+  holdDeviceId        String?
+  holdStartedAt       DateTime?
   lastVerifiedAt      DateTime?
   lastVerifiedById    String?
   verificationCount   Int                 @default(0)
@@ -850,6 +884,8 @@ model InventoryUnit {
   @@index([serial(ops: raw("gin_trgm_ops"))], map: "InventoryUnit_serial_trgm_idx", type: Gin)
   @@index([tenantId, branchId, status])
   @@index([tenantId, status, reservedUntil])
+  @@index([tenantId, reservedById, reservationKind])
+  @@index([tenantId, holdCartId])
   // #247: la lista de Unidades ordena por estado y luego por más reciente; este
   // índice evita el orden en memoria (antes usaba reservedUntil y ordenaba).
   @@index([tenantId, status, updatedAt(sort: Desc)])
@@ -1069,6 +1105,11 @@ model Customer {
   creditLimitPyg BigInt?
   // Plazo de crédito estándar en días para este cliente.
   creditDays Int?
+  // Plazo y tolerancia propios del cliente; null = valor del módulo «Venta a crédito».
+  creditTolerancePct Int?
+  creditTermMode String?
+  creditDayOfMonth Int?
+  creditInstallments Int?
   // Seguro del cliente (#160): con el toggle activo, sus ventas usan su
   // porcentaje o el default de la empresa (FIN #162); impacta el costo real y
   // el margen. `insuranceRatePct` null = hereda el default de la empresa.
@@ -1424,6 +1465,8 @@ model Quote {
   totalPyg     BigInt
   notes        String?
   validUntil   DateTime?
+  // Equipo que entrega el cliente: { model, storage, condition, estimatedValuePyg }.
+  tradeIn      Json?
   status       QuoteStatus @default(DRAFT)
   // Acceso público del cliente: token no enumerable que viaja en el QR/enlace
   // para aceptar o rechazar la cotización sin sesión.
@@ -1741,6 +1784,10 @@ model MessageTemplate {
   context    String   @default("clientes")
   isDefault  Boolean  @default(false)
   isActive  Boolean  @default(true)
+  // Canal del mensaje: 'whatsapp' (por defecto) o 'email'. Las claves de correo
+  // llevan el prefijo `email.` para no tocar el único (tenantId, key).
+  channel   String   @default("whatsapp")
+  subject   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1748,6 +1795,7 @@ model MessageTemplate {
   @@index([tenantId, isActive])
   @@index([tenantId, category])
   @@index([tenantId, context])
+  @@index([tenantId, channel])
 }
 
 // Campaña de recompra/marketing: agrupa a los clientes contactados en un envío
@@ -1828,6 +1876,12 @@ model OrderItem {
   stockPending         Int            @default(0)
   // La línea se vendió sin costo conocido: falta cargar el costo del producto.
   costPending          Boolean        @default(false)
+  // De dónde salió el costo de la línea: PURCHASE (compra de Por comprar, se
+  // imputa una sola vez a la venta original), SERIAL (IMEI entregado) o
+  // MANUAL. Null = costo del producto al vender.
+  costSource           String?
+  // Cuándo llegó lo que se vendió sobre pedido (aviso «Listo para retirar»).
+  backorderArrivedAt   DateTime?
   // Descuento por línea: fijo en guaraníes o porcentual (uno de los dos).
   discountPyg          BigInt         @default(0)
   discountPct          Decimal?       @db.Decimal(5, 2)
@@ -1956,6 +2010,11 @@ model Payment {
   reversal        Payment?         @relation("PaymentReversal")
   createdAt       DateTime         @default(now())
 
+  // Por qué un pago está PENDING: VERIFICACION (PIX/USDT/transferencia que espera
+  // aprobación), CUOTA (plan de crédito), REPARTO (cobro de calle) o MANUAL («queda
+  // pendiente»). Null en un PENDING viejo = MANUAL; nunca VERIFICACION.
+  pendingReason  String?
+
   proofs         PaymentProof[]
   reconciliation PaymentReconciliation?
   storeCreditUse StoreCreditUse?
@@ -1963,6 +2022,7 @@ model Payment {
 
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId])
+  @@index([tenantId, pendingReason, status])
   @@index([orderId])
   @@index([deliveryUserId, deliverySettlementId])
   @@index([deliverySettlementId])
@@ -2096,6 +2156,9 @@ model PaymentReconciliation {
   // Lote de conciliación que la incluyó (#144). Null = conciliación individual.
   batchId      String?
   batch        ReconciliationBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  // Cómo se resolvió: PANEL (la aprobó otra persona), SELF (rol autorizado a aprobar lo propio) o IMPORT.
+  resolvedVia  String?
+  resolvedAt   DateTime?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -2526,6 +2589,11 @@ model TradeInDevice {
   diagnosis      String?
   technicianName String?
   accessories    Json          @default("[]")
+  color          String?
+  storage        String?
+  batteryPct     Int?
+  faults         Json          @default("[]")
+  faultsNote     String?
   photos         Json          @default("[]")
   notes          String?
   productId      String?       @unique
@@ -2612,6 +2680,111 @@ model SuspendedSale {
   @@index([tenantId, branchId, createdAt])
   @@index([tenantId, userId])
   @@index([tenantId, branchId, resumedAt])
+}
+
+
+// Consentimientos y tokens MCP. Se almacenan solo hashes de secretos; todo
+// acceso externo conserva el tenant, la cuenta y la sesión que lo aprobaron.
+model McpClientGrant {
+  id          String   @id @default(cuid())
+  accountId   String?
+  account     Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId    String
+  redirectUri String
+  resource    String
+  scopes      String[]
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  codes       McpAuthorizationCode[]
+  tokens      McpAccessToken[]
+  changePreviews McpChangePreview[]
+  @@unique([tenantId, userId, clientId, redirectUri])
+  @@index([tenantId, userId])
+  @@index([tenantId, clientId, revokedAt])
+}
+
+model McpAuthorizationCode {
+  id            String   @id @default(cuid())
+  codeHash      String   @unique
+  grantId       String
+  grant         McpClientGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  accountId     String?
+  account       Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  tenantId      String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessionId     String
+  userId        String
+  clientId      String
+  redirectUri   String
+  resource      String
+  scopes        String[]
+  codeChallenge String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime @default(now())
+  @@index([grantId, expiresAt, usedAt])
+  @@index([tenantId, clientId])
+}
+
+model McpAccessToken {
+  id               String   @id @default(cuid())
+  tokenHash        String   @unique
+  refreshTokenHash String?  @unique
+  grantId          String
+  grant            McpClientGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  accountId        String?
+  account         Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessionId        String
+  userId           String
+  clientId         String
+  resource         String
+  scopes           String[]
+  expiresAt        DateTime
+  refreshExpiresAt DateTime?
+  revokedAt        DateTime?
+  rotatedAt        DateTime?
+  createdAt        DateTime @default(now())
+  lastUsedAt       DateTime?
+  session          Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([tenantId, clientId, revokedAt])
+  @@index([sessionId, revokedAt])
+}
+
+// Short-lived, tenant and user bound mutation previews for MCP connectors.
+// A preview is never an implicit write: commit must present the same payload
+// hash and an unexpired, uncommitted id.
+model McpChangePreview {
+  id           String   @id @default(cuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grantId      String?
+  grant        McpClientGrant? @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  clientId     String?
+  sessionId    String?
+  action       String
+  payloadHash  String
+  payload      Json
+  before       Json?
+  after        Json?
+  idempotencyKey String
+  status       String   @default("PREVIEW")
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  committedAt  DateTime?
+  resultEntity String?
+  resultId     String?
+  @@unique([grantId, idempotencyKey])
+  @@index([grantId, status, expiresAt])
+  @@index([tenantId, userId, status, expiresAt])
 }
 
 model AuditLog {
@@ -2847,6 +3020,11 @@ model SupplyNeed {
   // Compra que la cubrió (Fase 2): el panel muestra con qué compra se resolvió.
   purchaseId   String?
   purchase     SupplyPurchase?  @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  // Venta sin stock: unidades ya recibidas (recepción rápida o lote), cuándo
+  // llegó todo y cuándo se le avisó al cliente (lo manda el encargado).
+  receivedQty  Int              @default(0)
+  arrivedAt    DateTime?
+  customerNotifiedAt DateTime?
   createdById  String
   createdBy    User             @relation("SupplyNeedAuthor", fields: [createdById], references: [id], onDelete: Restrict)
   // Clave de deduplicación de las automáticas: repetir la misma demanda no crea
@@ -2936,6 +3114,13 @@ model SupplyPurchase {
   // costo cargado, la compra genera su cuenta a pagar (contado nace paga).
   paymentCondition String         @default("CONTADO")
   dueAt           DateTime?
+  // Pago al proveedor: cuándo y quién lo marcó pagado; `paidAccountId` es la
+  // cuenta de donde salió la plata y `paymentPendingAccount` indica que quedó
+  // «ya pagado» sin cuenta (Finanzas la asigna después, sin doble salida).
+  paidAt          DateTime?
+  paidById        String?
+  paidAccountId   String?
+  paymentPendingAccount Boolean   @default(false)
   createdById     String
   createdBy       User            @relation("SupplyPurchaseAuthor", fields: [createdById], references: [id], onDelete: Restrict)
   createdAt       DateTime        @default(now())
@@ -3216,6 +3401,8 @@ model Supplier {
   tenantId     String
   tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   name         String
+  // Nombre de fantasía (nombre comercial); `name` es la razón social/nombre fiscal.
+  tradeName    String?
   // Abreviatura visible para vendedores en stock; el nombre real solo lo ve administración.
   code         String?
   // Reconocimiento rápido: ícono de un set fijo, color y cómo se muestra
@@ -4285,6 +4472,33 @@ model DeliveryWeeklyAdjustment {
 }
 
 // Declaración diaria independiente de caja/bancos (#451); no crea ni confirma cobros.
+// Discrepancia registrada en la verificación diaria: lo esperado por el sistema
+// contra lo recibido, con motivo y autor. `scope` LINE = un pago, CATEGORY = un
+// medio/cuenta del día. El estado del día se deriva de los pagos y de estas filas.
+model PaymentVerificationDiscrepancy {
+  id String @id @default(cuid())
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId String
+  businessDay String @db.VarChar(10)
+  scope String
+  paymentId String?
+  method String
+  accountId String?
+  currency String @default("PYG")
+  expectedPyg BigInt
+  receivedPyg BigInt
+  reason String
+  requestId String?
+  createdById String
+  createdAt DateTime @default(now())
+  resolvedAt DateTime?
+  resolvedById String?
+  resolvedNote String?
+  @@unique([tenantId, requestId])
+  @@index([tenantId, branchId, businessDay])
+}
+
 model ReconciliationDay {
   id String @id @default(cuid())
   tenantId String
@@ -4349,4 +4563,107 @@ model PrintTemplateDefault {
   updatedAt DateTime @updatedAt
   @@unique([tenantId, scopeKey, kind])
   @@index([tenantId, branchId])
+}
+
+// ─── Asistencia del equipo (entrada y salida con foto) ───────────────────────
+// Reloj de entrada/salida por sucursal y por persona. La hora la pone el
+// servidor; la identidad sale de la sesión. Los retrasos informan, no descuentan.
+enum AttendanceMarkStatus {
+  ON_TIME   // dentro del horario (o antes)
+  LATE      // entró pasada la hora + tolerancia
+  EARLY     // salió antes de la hora de salida
+}
+
+// Horario de trabajo. Se resuelve de lo más específico a lo general:
+// persona (userId) → sucursal (branchId) → tienda (ambos null).
+model WorkSchedule {
+  id           String   @id @default(cuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Días que aplica: 0 = domingo … 6 = sábado.
+  weekdays     Int[]
+  // "HH:mm" en la zona horaria del tenant.
+  startTime    String
+  endTime      String
+  toleranceMin Int      @default(0)
+  // La foto al marcar es obligatoria salvo que la tienda la apague.
+  requirePhoto Boolean  @default(true)
+  // Geocerca: solo se marca dentro del local. Si hay centro cargado y
+  // requireLocation está activo, fuera del radio no se deja marcar.
+  requireLocation Boolean @default(true)
+  latitude      Float?
+  longitude     Float?
+  geofenceRadiusM Int?   @default(150)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tenantId, userId])
+  @@index([tenantId, branchId])
+}
+
+// Una marca por persona y día (entrada y salida en el mismo registro). El
+// horario vigente se congela al marcar para que editarlo no cambie el historial.
+model AttendanceRecord {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchId      String?
+  branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  // Día local "YYYY-MM-DD" en la zona del tenant.
+  date          String
+  // Horario congelado al marcar.
+  scheduleStart String?
+  scheduleEnd   String?
+  toleranceMin  Int?
+
+  checkInAt        DateTime?
+  checkInStatus    AttendanceMarkStatus?
+  checkInMinutes   Int?
+  checkInPhotoKey  String?
+  checkInPhotoData Bytes?  @db.ByteA
+  checkInPhotoMime String?
+  checkInLat       Float?
+  checkInLng       Float?
+  checkInWithinFence Boolean?
+
+  checkOutAt        DateTime?
+  checkOutStatus    AttendanceMarkStatus?
+  checkOutMinutes   Int?
+  checkOutPhotoKey  String?
+  checkOutPhotoData Bytes?  @db.ByteA
+  checkOutPhotoMime String?
+  checkOutLat       Float?
+  checkOutLng       Float?
+  checkOutWithinFence Boolean?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  adjustments   AttendanceAdjustment[]
+
+  @@unique([tenantId, userId, date])
+  @@index([tenantId, date])
+  @@index([tenantId, branchId, date])
+}
+
+// Corrección o justificación del dueño/encargado sobre una marca, con auditoría.
+model AttendanceAdjustment {
+  id         String           @id @default(cuid())
+  tenantId   String
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  recordId   String
+  record     AttendanceRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  byUserId   String
+  byUser     User             @relation("AttendanceAdjuster", fields: [byUserId], references: [id], onDelete: Cascade)
+  reason     String
+  detail     Json?
+  createdAt  DateTime         @default(now())
+
+  @@index([tenantId, recordId])
 }

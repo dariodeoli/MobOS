@@ -3,6 +3,14 @@ import { openShellDestination } from './helpers/shell-navigation.js'
 // cobro, historial por tarjeta y auditoría. Incluye la paridad de la demo.
 import { test, expect } from '@playwright/test'
 import { SEED } from './helpers/seed-data.js'
+
+async function abrirCobro(page) {
+  const cobro = page.getByTestId('pos-cobro')
+  if (!(await cobro.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: /^Cobrar(?:\s|$)/ }).first().click()
+    await expect(cobro).toBeVisible()
+  }
+}
 import { cerrarGuiaDemo } from './helpers/demo.js'
 
 const API = `http://localhost:${process.env.MOBOS_E2E_API_PORT || '3001'}`
@@ -58,11 +66,22 @@ test('gift cards: emisión en el POS, canje en el cobro, saldo e historial (#280
   // 2) Canje en el cobro: consulta de saldo y monto propuesto por lo pendiente.
   await page.getByPlaceholder('Buscar producto…').fill('Cable')
   await page.getByRole('button', { name: new RegExp(SEED.products.cable.name) }).click()
+  await abrirCobro(page)
   await expect(page.getByText('Productos de esta venta')).toBeVisible()
-  await page.getByRole('button', { name: '+ Canjear gift card' }).click()
+  await page.getByRole('button', { name: 'Gift card', exact: true }).click()
   // Código segmentado (#372): pegar/escribir el código completo en la primera celda llena las 12.
   await page.getByTestId('codigo-celda-0').fill(codigo)
-  await page.getByRole('button', { name: 'Consultar saldo' }).click()
+  const consultarSaldo = page.getByRole('button', { name: 'Consultar saldo' })
+  const consultarBox = await consultarSaldo.boundingBox()
+  const pieCobro = await page.getByTestId('pos-pie-cobro').boundingBox()
+  if (consultarBox && pieCobro) {
+    const seSolapan = consultarBox.x < pieCobro.x + pieCobro.width &&
+      consultarBox.x + consultarBox.width > pieCobro.x &&
+      consultarBox.y < pieCobro.y + pieCobro.height &&
+      consultarBox.y + consultarBox.height > pieCobro.y
+    expect(seSolapan, `el pie de cobro no debe interceptar Consultar saldo: ${JSON.stringify({ consultarBox, pieCobro })}`).toBe(false)
+  }
+  await consultarSaldo.click()
   await expect(page.getByText(/Saldo disponible: Gs 100\.000/)).toBeVisible()
   await expect(page.getByLabel(/Monto a canjear de la gift card/)).toHaveValue('45.000')
   await captura(page, 'gift-cards-cobro')
@@ -114,9 +133,16 @@ test('demo: la gift card se emite y se canjea sin tocar el API (#280)', async ({
   await expect(page.getByRole('heading', { name: 'Vender', exact: true, level: 1 })).toBeVisible()
   await cerrarGuiaDemo(page)
 
-  // Producto del catálogo demo con el precio exacto de la gift card emitida.
+  // Producto del catálogo demo con el precio exacto de la gift card emitida: el
+  // ticket demo cobra el precio que resuelve la lista de precios (el del mosaico).
   const productoDemo = 'Funda Silicona Negra'
-  const precioDemo = 150000
+  const precioDemo = await page.evaluate(async (nombre) => {
+    const { getProductos } = await import('/src/lib/storage.js')
+    const { pricingDemo } = await import('/src/lib/demo/precios.js')
+    const productos = getProductos()
+    const producto = productos.find((row) => row.nombre === nombre)
+    return Number(pricingDemo({ productId: producto.id, quantity: '1' }, productos)?.unitPricePyg || producto.precioVenta)
+  }, productoDemo)
   const codigo = await emitirDesdePos(page, precioDemo)
   expect(codigo).toMatch(/^GC-/)
   await captura(page, 'gift-cards-demo-emision')
@@ -125,11 +151,12 @@ test('demo: la gift card se emite y se canjea sin tocar el API (#280)', async ({
   await page.getByPlaceholder('Buscar producto…').fill(productoDemo)
   await page.getByRole('button', { name: new RegExp(productoDemo) }).first().click()
   await expect(page.getByText('Productos de esta venta')).toBeVisible()
-  await page.getByRole('button', { name: '+ Canjear gift card' }).click()
+  await abrirCobro(page)
+  await page.getByRole('button', { name: 'Gift card', exact: true }).click()
   // Código segmentado (#372): pegar/escribir el código completo en la primera celda llena las 12.
   await page.getByTestId('codigo-celda-0').fill(codigo)
   await page.getByRole('button', { name: 'Consultar saldo' }).click()
-  await expect(page.getByText(/Saldo disponible: Gs 150\.000/)).toBeVisible()
+  await expect(page.getByText(`Saldo disponible: Gs ${new Intl.NumberFormat('es-PY').format(precioDemo)}`)).toBeVisible()
   await page.getByRole('button', { name: /^(Confirmar venta|Crear pedido)/ }).click()
   await expect(page).toHaveURL(/\/pedidos\//, { timeout: 15_000 })
 

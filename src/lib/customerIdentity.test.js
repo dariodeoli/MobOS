@@ -23,6 +23,8 @@ test('person display requires explicit reviewed parts, never provider guesses', 
 test('official validation rejects rather than trims or truncates', () => {
   for (const nameOfficial of [' ', 'X'.repeat(2001), 1]) assert.throws(() => customerIdentityPayload({ nameOfficial }))
   assert.deepEqual(customerIdentityPayload({}), {})
+  // API read models include nullable identity columns; an untouched lookup must not turn null into a clear.
+  assert.deepEqual(customerIdentityPayload({ nameOfficial: null, identityKind: null, givenNames: null, surnames: null }), {})
 })
 
 test('company acceptance does not reorder or overwrite manually entered legacy names', () => {
@@ -45,7 +47,7 @@ test('seller and billing consumers carry raw identity without substituting displ
   assert.ok(seller.includes('name: row.name ||'))
   assert.ok(seller.includes('nameOfficial: row.nameOfficial ?? null'))
   const profile = readFileSync(new URL('../components/customers/CustomerProfile.jsx', import.meta.url), 'utf8')
-  assert.ok(profile.includes('name: datos.nameOfficial ?? datos.name ?? form.name'))
+  assert.ok(profile.includes('name: datos.nombreCompleto ?? datos.nameOfficial ?? datos.name ?? form.name'))
   assert.ok(profile.includes('const name = identityForm.name\n'))
   assert.ok(!profile.includes('const name = identityForm.name.trim()'))
 })

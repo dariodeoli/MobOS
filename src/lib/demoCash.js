@@ -4,6 +4,9 @@ const KEY = 'mobos:demo-cash:v1'
 // Espejo de esperadoCaja() de backend/lib/cash-expected-pure.ts: apertura + parte móvil, sin recorte.
 export const esperadoCaja = (aperturaPyg, movilPyg) => Number(aperturaPyg) + Number(movilPyg)
 
+// The owner of a demo cash session is also the owner of its sale payments.
+export const vendedorDeCajaDemo = (cash = {}) => cash.openedById || 'demo-user'
+
 const DEFAULT = {
   id: 'demo-cash-session',
   tenantId: 'mobos-demo',
@@ -75,7 +78,9 @@ export function getDemoCash() {
 // sesión abierta sale de la caja local (apertura + movimientos + cobros en
 // efectivo del día); las cerradas se derivan de los días anteriores para que el
 // panel muestre el histórico con su diferencia. Mismo contrato que el endpoint.
-export function construirDemoCajas({ cash = read(), ventas = [], dias = 3 } = {}) {
+// `historial` (opcional): turnos cerrados de días anteriores del libro de caja (`demo/historiaCuentas.js`),
+// más reciente primero; con él, solo el turno de hoy se arma acá y el resto sale del libro.
+export function construirDemoCajas({ cash = read(), ventas = [], dias = 3, historial = null } = {}) {
   const claveDeDia = (valor) => {
     const texto = String(valor || '')
     // Las ventas demo guardan la fecha como clave local `YYYY-MM-DD`: se
@@ -106,7 +111,7 @@ export function construirDemoCajas({ cash = read(), ventas = [], dias = 3 } = {}
   const movimientosPyg = (cash?.movements || []).reduce((suma, movimiento) => suma + (movimiento.kind === 'INGRESO' ? 1 : -1) * (Number(movimiento.amountPyg) || 0), 0)
   const diferencias = [-15000, 8000, 0]
   const sesiones = []
-  for (let i = 0; i < dias; i += 1) {
+  for (let i = 0; i < (historial ? 1 : dias); i += 1) {
     const fecha = new Date()
     fecha.setDate(fecha.getDate() - i)
     fecha.setHours(i === 0 ? 8 : 9, 30, 0, 0)
@@ -135,6 +140,7 @@ export function construirDemoCajas({ cash = read(), ventas = [], dias = 3 } = {}
       notes: abierta ? String(cash?.notes || '') : '',
     })
   }
+  if (historial) sesiones.push(...historial.slice(0, Math.max(0, dias - 1)))
   return sesiones
 }
 // Efectivo del turno POR MONEDA (#455), espejo de cashExpectedByCurrency() del servidor: un cobro
@@ -143,7 +149,8 @@ export const esEfectivoDemo = (pago) => String(pago.medioPago || '').toUpperCase
 export function getDemoCashMovilPorMoneda(cash = read(), until = new Date(), sales = []) {
   const openedAt = new Date(cash.openedAt || 0).getTime()
   const end = new Date(until).getTime()
-  const payments = sales.flatMap(sale => (sale.vendedorId === 'demo-user' ? sale.pagos || [] : []))
+  const openedById = vendedorDeCajaDemo(cash)
+  const payments = sales.flatMap(sale => (sale.vendedorId === openedById ? sale.pagos || [] : []))
   const porMoneda = { PYG: 0, USD: 0 }
   for (const payment of payments) {
     const paidAt = new Date(payment.fecha || 0).getTime()

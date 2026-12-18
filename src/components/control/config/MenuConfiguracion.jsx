@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import Icon from '@/components/shared/Icon'
 import { buscarAjustes, migasAjuste } from '@/lib/configIndice'
+import { useModulos } from '@/lib/useModulos'
 import { CELDA_DATO, CELDA_IDENTIDAD } from '@/components/shared/tabla'
 import { grupoConfig } from './gruposConfig'
 
@@ -21,7 +22,7 @@ function ItemSeccion({ id, label, activo, onChange }) {
       aria-current={activo ? 'page' : undefined}
       onClick={() => onChange(id)}
       className={cn(
-        'flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition hover:bg-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-fono',
+        'flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm transition hover:bg-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-fono',
         activo ? 'bg-ink-700 font-semibold text-fore' : 'text-mute hover:text-fore',
       )}
     >
@@ -34,7 +35,8 @@ function ItemSeccion({ id, label, activo, onChange }) {
 export default function MenuConfiguracion({ items = [], value, onChange, onBack, onElegirAjuste, empresa, logo, esOwner = true }) {
   const [consulta, setConsulta] = useState('')
   const resultadosRef = useRef(null)
-  const resultados = useMemo(() => buscarAjustes(consulta, { esOwner, limite: 6 }), [consulta, esOwner])
+  const modulos = useModulos()
+  const resultados = useMemo(() => buscarAjustes(consulta, { esOwner, limite: 6, modulos: modulos.activo }), [consulta, esOwner, modulos.activo])
   const buscando = consulta.trim().length > 0
   const nombre = empresa?.nombre || 'Tu empresa'
 
@@ -93,7 +95,7 @@ export default function MenuConfiguracion({ items = [], value, onChange, onBack,
           value={consulta}
           onChange={event => setConsulta(event.target.value)}
           onKeyDown={alTeclear}
-          className="h-10 w-full rounded-lg border border-ink-600 bg-ink pl-8 pr-2 text-sm text-fore placeholder:text-mute focus-visible:outline focus-visible:outline-2 focus-visible:outline-fono"
+          className="h-11 w-full rounded-xl border border-ink-600 bg-ink pl-8 pr-2 text-sm text-fore placeholder:text-mute focus-visible:outline focus-visible:outline-2 focus-visible:outline-fono"
         />
       </div>
 

@@ -174,8 +174,9 @@
 .ventas-f3-detail-totals {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 16px;
+  /* Total · Pagado · Saldo juntos con separación fija (no a todo el ancho). */
+  justify-content: flex-start;
+  gap: 8px 40px;
   padding-top: 8px;
   margin-top: 8px;
   border-top: 1px solid rgb(var(--c-ink-600));
@@ -202,6 +203,10 @@
 .ventas-f3 .ventas-f3-page-main,
 .ventas-f3 .ventas-f3-page-side {
   display: grid;
+  /* Una sola columna que NUNCA crece por el contenido: con Inter real el
+     mínimo intrínseco de una fila de monto empujaba la tarjeta fuera de la
+     pantalla (390 px). */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   align-content: start;
   gap: 12px;
@@ -213,9 +218,20 @@
 
 @media (min-width: 1024px) {
   .ventas-f3 .ventas-f3-page {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 320px);
     align-items: start;
+    gap: 24px;
   }
+  /* Lateral como secciones apiladas con divisor fino, no tarjetas sueltas. */
+  .ventas-f3 .ventas-f3-page-side { gap: 0; }
+  .ventas-f3 .ventas-f3-page-side > .ventas-f3-detail-section {
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding-inline: 4px;
+  }
+  .ventas-f3 .ventas-f3-page-side > .ventas-f3-detail-section:last-child { border-bottom-width: 0; }
   .ventas-f3 .ventas-f3-page-side {
     order: 0;
   }
@@ -398,10 +414,54 @@
 }
 
 /* El encabezado pertenece al slot del shell, fuera del cuerpo del pedido. */
+[data-testid="record-header"] {
+  min-height: 44px;
+  align-items: center;
+}
+[data-testid="record-header"] [data-testid="pedido-acciones"] {
+  min-height: 44px;
+  align-items: center;
+}
 @media (max-width: 639px) {
   [data-testid="record-header"]:has([data-testid="pedido-acciones"]) > div:last-child {
     flex-basis: 100%;
     width: 100%;
   }
-  [data-testid="pedido-acciones"] { flex-wrap: nowrap; }
+  [data-testid="pedido-acciones"] {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 4px;
+  }
 }
+
+/* Cotización apilada (< 1024): si la única acción es el menú «Más», comparte fila con el
+   número en vez de quedar sola en una fila entera. */
+@media (max-width: 1023px) {
+  .ventas-f3 .ventas-f3-quote-grid:has(.ventas-f3-quote-actions--solo) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ventas-f3 .ventas-f3-quote-grid:has(.ventas-f3-quote-actions--solo) :is(.ventas-f3-quote-identity, .ventas-f3-quote-total, .ventas-f3-quote-expiry, .ventas-f3-quote-state) {
+    grid-column: 1 / -1;
+  }
+  .ventas-f3 .ventas-f3-quote-grid:has(.ventas-f3-quote-actions--solo) .ventas-f3-quote-expiry {
+    grid-row: auto;
+  }
+  .ventas-f3 .ventas-f3-quote-grid:has(.ventas-f3-quote-actions--solo) .ventas-f3-quote-code {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .ventas-f3 .ventas-f3-quote-actions--solo {
+    grid-column: 2;
+    grid-row: 3;
+    justify-content: flex-end !important;
+  }
+}
+
+/* Filas de pago y artículos: columnas de ancho acotado, el monto queda cerca de su etiqueta. */
+.ventas-f3 [data-testid='pedido-transaccion'] { max-width: 640px; }
+.ventas-f3 [data-testid='pedido-pago'] .space-y-1 > p.flex { max-width: 520px; }
+.ventas-f3-detail-item { max-width: 760px; }
+.ventas-f3-detail-item > div:first-child,
+.ventas-f3-detail-item > div:last-child { flex-basis: 160px; }
+.ventas-f3-detail-item > div:first-child { flex-grow: 1; }
+.ventas-f3-detail-item > div:last-child { flex-grow: 0; min-width: 140px; }

@@ -4,8 +4,11 @@
 // naranja en el pago parcial, y el resumen «Total de esta venta» queda sólido y
 // debajo del botón en mobile. Hallazgos de otros dominios se reportan, no se
 // corrigen acá.
+import { mkdirSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
+import { ensureCobro } from './helpers/ensure-cobro.js'
 import { SEED } from './helpers/seed-data.js'
+import { botonMenuPago, eliminarPago, verDatosCliente } from './helpers/menu-pago.js'
 
 const cliente = () => `Cliente cobro UX ${Date.now().toString(36).toUpperCase()}`
 
@@ -29,6 +32,7 @@ async function armarVenta(page, { productos = [SEED.products.cable.name], veces 
   }
   // En celular el carrito está en la hoja que abre la barra fija.
   if (movil(page)) await page.getByTestId('pos-barra-carrito-abrir').click()
+  else await ensureCobro(page)
   await expect(page.getByText('Productos de esta venta')).toBeVisible()
 }
 
@@ -78,12 +82,12 @@ test('el pago arranca sin cuenta, al elegirla queda la cápsula y la lista no ta
   await expect(fila.getByLabel('Cuenta de cobro')).toHaveCount(0)
   const capsula = fila.getByTestId('cuenta-capsula')
   await expect(capsula.getByTestId('cuenta-capsula-nombre')).toHaveText('Transferencia E2E')
-  await expect(fila.getByTestId('cuenta-cambiar')).toBeVisible() // #391: cambiar de cuenta en el lugar
+  await expect(botonMenuPago(fila)).toBeVisible() // #391: cambiar de cuenta en el lugar (⋯)
   await expect(fila.getByLabel('Monto original')).toBeEnabled()
   await expect(fila.getByLabel('Monto original')).toHaveValue('45.000')
 
   // Datos ordenados y rotulados: número, titular y banco (#283, ajuste de Dario).
-  await capsula.getByText('Ver datos para el cliente').click() // #391
+  await verDatosCliente(page, capsula) // #391: desde el ⋯ de la fila
   const datos = capsula.getByTestId('cuenta-capsula-datos')
   await expect(datos.locator('dt')).toHaveText(['Nro de cuenta', 'Titular', 'Banco'])
   await expect(datos).toContainText('E2E-0001')
@@ -108,7 +112,7 @@ test('la cuenta elegida muestra cápsula con banco, titular, número, moneda y s
   await expect(capsula).toContainText('Transferencia')
   // Banco, titular y número, rotulados y en orden (#283): lo que hace falta
   // para operar sin salir del cobro.
-  await capsula.getByText('Ver datos para el cliente').click() // #391
+  await verDatosCliente(page, capsula) // #391: desde el ⋯ de la fila
   const datos = capsula.getByTestId('cuenta-capsula-datos')
   await expect(datos.locator('dt')).toHaveText(['Nro de cuenta', 'Titular', 'Banco'])
   await expect(datos.locator('dd')).toHaveText(['E2E-0001', 'Tienda E2E', 'Banco E2E'])
@@ -133,6 +137,14 @@ for (const [vista, ancho, alto] of [['mobile', 390, 844], ['desktop', 1280, 900]
     await elegirCuenta(page, fila, 'Caja E2E')
     const monto = fila.getByLabel('Monto original')
     await monto.fill('99000000000')
+    if (movil(page)) {
+      const cobro = page.getByTestId('cobro-mas')
+      await expect(cobro.getByTestId('pago-fila-0')).toBeVisible()
+      await expect(cobro.locator('button[type="submit"]').filter({ visible: true })).toHaveCount(1)
+      await expect(cobro.getByTestId('pos-barra-accion')).toBeHidden()
+      mkdirSync('/tmp/mobos236-mobile-regression', { recursive: true })
+      await page.screenshot({ path: '/tmp/mobos236-mobile-regression/otros-medios-cuenta-monto.png', fullPage: true })
+    }
     await expect(monto).toHaveValue('99.000.000.000')
     const medida = await monto.evaluate((input) => {
       const cs = getComputedStyle(input)
@@ -160,9 +172,9 @@ test('el botón principal crece, ordena etiqueta/importe y mantiene un color neu
   const colorBoton = (b) => b.evaluate((el) => getComputedStyle(el).backgroundColor)
   const boton = page.getByRole('button', { name: /^Crear pedido/ })
   await expect(boton).toBeVisible()
-  const caja = await boton.boundingBox()
   // Cobro de una sola pantalla: en escritorio el botón es de 48 px con etiqueta e importe en un renglón.
-  expect(Math.round(caja.height)).toBeGreaterThanOrEqual(48)
+  // (poll: el resumen se re-pinta al cargar la fuente y la caja puede ser null un instante)
+  await expect.poll(async () => Math.round((await boton.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(48)
   const neutro = await colorBoton(boton)
   for (const variable of ['--c-warn', '--c-ok', '--c-bad']) {
     expect(neutro, `el parcial no usa ${variable}`).not.toBe(`rgb(${await colorTema(page, variable)})`)
@@ -173,10 +185,12 @@ test('el botón principal crece, ordena etiqueta/importe y mantiene un color neu
   await expect(etiquetaBoton).toHaveText('Crear pedido')
   await expect(detalleBoton).toContainText('2 productos')
   await expect(detalleBoton).toContainText(/Gs 125\.000/)
-  const cajaEtiqueta = await etiquetaBoton.boundingBox()
-  const cajaDetalle = await detalleBoton.boundingBox()
   // La etiqueta va primero (arriba en celular, a la izquierda en escritorio).
-  expect(cajaEtiqueta.y < cajaDetalle.y || cajaEtiqueta.x < cajaDetalle.x).toBe(true)
+  await expect.poll(async () => {
+    const cajaEtiqueta = await etiquetaBoton.boundingBox()
+    const cajaDetalle = await detalleBoton.boundingBox()
+    return Boolean(cajaEtiqueta && cajaDetalle && (cajaEtiqueta.y < cajaDetalle.y || cajaEtiqueta.x < cajaDetalle.x))
+  }).toBe(true)
 
   // Completo: mismo color neutro, ahora con la etiqueta «Confirmar venta».
   await fila.getByLabel('Monto original').fill('125000')
@@ -185,7 +199,7 @@ test('el botón principal crece, ordena etiqueta/importe y mantiene un color neu
   expect(await colorBoton(confirmar)).toBe(neutro)
 
   // Sin pago: sigue el mismo neutro (la etiqueta avisa que queda pendiente).
-  await fila.getByRole('button', { name: 'Eliminar pago 1' }).click()
+  await eliminarPago(page, fila, 1)
   const sinPago = page.getByRole('button', { name: /^Crear pedido sin pago/ })
   await expect(sinPago).toBeVisible()
   expect(await colorBoton(sinPago)).toBe(neutro)
@@ -213,4 +227,27 @@ test('mobile: el total de la venta queda fijo abajo y el carrito muestra el desc
   await elegirCuenta(page, fila, 'Caja E2E')
   await fila.getByLabel('Monto original').fill('20000')
   await expect(page.getByTestId('cobro-pendiente')).toContainText('Gs 100.000')
+})
+
+test('mobile: Otros medios conserva cuentas distintas y acceso al canje sin duplicar confirmar (#620)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await armarVenta(page, { clienteNombre: cliente() })
+  const primera = await agregarPago(page)
+  await elegirCuenta(page, primera, 'Caja E2E')
+  await primera.getByLabel('Monto original').fill('20000')
+  await primera.getByRole('button', { name: /^Dividir pago/ }).click()
+  const segunda = page.getByTestId('pago-fila-1')
+  await elegirCuenta(page, segunda, 'Transferencia E2E')
+  await segunda.getByLabel('Monto original').fill('15000')
+  await expect(page.getByTestId('cobro-pendiente')).toContainText('Gs 10.000')
+  await expect(primera.getByTestId('cuenta-capsula')).toContainText('Caja E2E')
+  await expect(segunda.getByTestId('cuenta-capsula')).toContainText('Transferencia E2E')
+  const mas = page.getByTestId('cobro-mas')
+  await expect(mas.locator('button[type="submit"]').filter({ visible: true })).toHaveCount(1)
+  await expect(mas.getByTestId('pos-barra-accion')).toBeHidden()
+  await mas.getByRole('button', { name: 'Gift card', exact: true }).click()
+  await expect(mas.getByRole('button', { name: 'Consultar saldo' })).toBeVisible()
+  await expect(mas.getByTestId('codigo-celda-0')).toBeVisible()
+  mkdirSync('/tmp/mobos236-mobile-regression', { recursive: true })
+  await page.screenshot({ path: '/tmp/mobos236-mobile-regression/otros-medios-dos-cuentas-canje.png', fullPage: true })
 })

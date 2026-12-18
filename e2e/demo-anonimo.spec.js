@@ -4,6 +4,7 @@ import { openShellDestination, openShellProfile } from './helpers/shell-navigati
 // directa vuelve a /demo (no a /login).
 
 import { test, expect } from '@playwright/test'
+import { ensureCobro } from './helpers/ensure-cobro.js'
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { loginCompany, completeSellerPin } from './helpers/login.js'
@@ -140,14 +141,16 @@ const MODULOS_OWNER = [
   ['/resumen', 'Inicio'],
   ['/analisis', 'Reportes'],
   ['/finanzas', 'Caja'],
-  ['/configuracion', 'Organización'],
-  ['/configuracion/organizacion', 'Organización'],
+  ['/configuracion', 'Negocio'],
+  ['/configuracion/negocio', 'Negocio'],
+  ['/configuracion/modulos', 'Módulos'],
+  ['/configuracion/mensajes', 'Mensajes y avisos'],
   ['/configuracion/equipo', 'Equipo y acceso'],
-  ['/configuracion/comercial', 'Comercial'],
+  ['/configuracion/ventas-cobros', 'Ventas y cobros'],
   ['/configuracion/seguridad', 'Seguridad'],
-  ['/configuracion/dispositivos', 'Impresoras'],
+  ['/configuracion/impresion', 'Impresión y documentos'],
   ['/ayuda/ayuda', 'Ayuda'],
-  ['/configuracion/sistema', 'Sistema'],
+  ['/configuracion/sistema', 'Integraciones y sistema'],
 ]
 
 test('la demo entra sin login, navega con datos ficticios y no toca el API', async ({ page }) => {
@@ -161,7 +164,9 @@ test('la demo entra sin login, navega con datos ficticios y no toca el API', asy
   await cerrarGuia(page)
   await expect(page.getByRole('heading', { name: 'Vender', exact: true, level: 1 })).toBeVisible()
   // Banner visible de datos ficticios y encabezado con la marca (#223).
-  await expect(page.getByText(/datos ficticios/).first()).toBeVisible()
+  // El aviso es un chip «Demo»: el texto largo solo cabe en ≥1440 px, el título siempre lo dice.
+  await expect(page.getByTestId('demo-aviso')).toBeVisible()
+  await expect(page.getByTestId('demo-aviso')).toHaveAttribute('title', /datos ficticios/)
   await expect(page.getByTestId('shell-tienda')).toHaveText('MobOS')
 
   // Módulos del vendedor con datos locales.
@@ -177,7 +182,7 @@ test('la demo entra sin login, navega con datos ficticios y no toca el API', asy
   expect(llamadas, `llamadas al API dentro de la demo: ${llamadas.join(', ')}`).toEqual([])
 })
 
-test('dueño: un guardado en demo avisa que quedó simulado', async ({ page }) => {
+test('dueño: un guardado en demo se aplica en pantalla sin el aviso «no se guardó» en cada toast', async ({ page }) => {
   const llamadas = []
   page.on('request', (req) => { if (esLlamadaApi(req.url())) llamadas.push(req.url()) })
 
@@ -185,7 +190,9 @@ test('dueño: un guardado en demo avisa que quedó simulado', async ({ page }) =
   await page.getByRole('button', { name: /Entrar como Dueño/ }).click()
   await expect(page).toHaveURL(/\/resumen$/)
   await cerrarGuia(page)
-  await expect(page.getByText(/datos ficticios/).first()).toBeVisible()
+  // El aviso es un chip «Demo»: el texto largo solo cabe en ≥1440 px, el título siempre lo dice.
+  await expect(page.getByTestId('demo-aviso')).toBeVisible()
+  await expect(page.getByTestId('demo-aviso')).toHaveAttribute('title', /datos ficticios/)
 
   await page.goto('/configuracion/equipo')
   const panel = page.locator('#equipo-form')
@@ -193,9 +200,9 @@ test('dueño: un guardado en demo avisa que quedó simulado', async ({ page }) =
   await panel.locator('#direct-name').fill(`Demo E2E ${Date.now().toString(36)}`)
   await panel.getByRole('button', { name: 'Agregar', exact: true }).click()
   await expect(page.getByText('Integrante agregado correctamente.')).toBeVisible()
-  // El aviso de guardado simulado viaja en el toast (título + nota de demo).
-  await expect(page.getByText('Cambio simulado en la demo')).toBeVisible()
-  await expect(page.getByText(/no se guardó en la tienda/).first()).toBeVisible()
+  // El aviso de la demo es el chip de la cabecera; el toast ya no repite «no se guardó».
+  await expect(page.getByText('Cambio simulado en la demo')).toHaveCount(0)
+  await expect(page.getByText(/no se guardó en la tienda/i)).toHaveCount(0)
 
   expect(llamadas, `llamadas al API dentro de la demo: ${llamadas.join(', ')}`).toEqual([])
 })
@@ -249,7 +256,7 @@ test('dueño: recorrido demo con datos ficticios y capturas opcionales', async (
     ['/finanzas/conciliacion', /Conciliaci/i, '05-conciliacion'],
     ['/analisis/ganancias', /Ganancias/i, '06-ganancias'],
     ['/servicio', /Servicio|Taller|Órdenes/i, '07-servicio'],
-    ['/configuracion/dispositivos', /Dispositivos|Impresi/i, '08-impresoras'],
+    ['/configuracion/impresion', /Dispositivos|Impresi/i, '08-impresoras'],
   ]
   for (const [ruta, texto, nombre] of pantallas) {
     await page.goto(ruta)
@@ -271,6 +278,35 @@ test('la demo se entra a propósito y el acceso real sigue disponible', async ({
   await page.getByRole('link', { name: 'Ingresar con mi cuenta' }).click()
   await expect(page).toHaveURL(/\/login$/)
 })
+
+for (const width of [430, 768, 1440]) {
+  test(`#584 perspectivas de demo visibles en configuración y sin escalamiento · ${width}px`, async ({ page }) => {
+    const llamadas = []
+    page.on('request', (req) => { if (esLlamadaApi(req.url())) llamadas.push(req.url()) })
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/demo')
+    await page.getByRole('button', { name: /Entrar como Dueño/ }).click()
+    await expect(page).toHaveURL(/\/resumen$/)
+    await page.goto('/configuracion')
+    const perspectivas = page.getByTestId('demo-perspectivas')
+    await expect(perspectivas).toBeVisible()
+    await perspectivas.getByTestId('demo-perspectivas-toggle').click()
+    await expect(page.getByTestId('demo-vista-dueno')).toBeVisible()
+    // Esc cierra el desplegable.
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('demo-ver-como-menu')).toBeHidden()
+    // Dueño -> Técnico dentro de la demo (2 toques), sin volver a la entrada.
+    await perspectivas.getByTestId('demo-perspectivas-toggle').click()
+    await page.getByTestId('demo-vista-tecnico').click()
+    await expect(page).toHaveURL(/\/servicio$/)
+    const tecnicoPerspectivas = page.getByTestId('demo-perspectivas')
+    await expect(tecnicoPerspectivas).toBeVisible()
+    await tecnicoPerspectivas.getByTestId('demo-perspectivas-toggle').click()
+    await tecnicoPerspectivas.getByTestId('demo-vista-dueno').click()
+    await expect(page).toHaveURL(/\/resumen$/)
+    expect(llamadas, `llamadas al API dentro de la demo: ${llamadas.join(', ')}`).toEqual([])
+  })
+}
 
 test('todos los módulos del panel son navegables en demo', async ({ page }) => {
   test.setTimeout(240_000)
@@ -369,7 +405,8 @@ test('la demo no persiste nada: guardados, recarga, salida y base intacta', asyn
 
   const codigo = `C${marca.toUpperCase().slice(-6)}`
   await page.goto('/promociones')
-  const formCupon = page.locator('form').filter({ hasText: 'Crear cupón' })
+  await page.getByRole('button', { name: 'Nuevo cupón' }).click()
+  const formCupon = page.getByRole('dialog', { name: 'Crear cupón' })
   await formCupon.getByLabel('Código').fill(codigo)
   await formCupon.getByLabel('Nombre').fill(`Cupón cierre ${marca}`)
   await formCupon.getByLabel('Inicio (hora local)').fill('2026-09-21T00:00')
@@ -383,6 +420,7 @@ test('la demo no persiste nada: guardados, recarga, salida y base intacta', asyn
   // Accesorio (stock simple): la venta serializada pide el IMEI exacto (#263).
   await page.getByPlaceholder('Buscar producto…').fill('Funda')
   await page.getByRole('button', { name: /Funda/ }).first().click()
+  await ensureCobro(page)
   await page.getByRole('button', { name: '+ Agregar pago' }).click()
   const pagos = page.getByTestId('pos-bloque-pagos')
   await pagos.getByLabel('Cuenta de cobro').first().click()
@@ -461,19 +499,23 @@ test('configuración en demo muestra avisos claros y sin cargas colgadas', async
   await expect(page).toHaveURL(/\/resumen$/)
   await cerrarGuia(page)
 
-  // Sucursales explican que se administran con una cuenta real; Precios ya
-  // muestra listas ficticias auditables (#324).
-  await page.goto('/configuracion/organizacion')
+  // Las sucursales demo se listan y se operan en memoria (sin el cartel de
+  // «cuenta real»); Precios ya muestra listas ficticias auditables (#324).
+  await page.goto('/configuracion/negocio')
   // #299: las sucursales viven en su propia sección de Organización.
   await page.getByTestId('organizacion-secciones').getByRole('tab', { name: 'Sucursales y depósitos', exact: true }).click()
-  await expect(page.getByText('Las sucursales se administran con una cuenta real')).toBeVisible()
+  const sucursales = page.getByTestId('sucursales-bloque')
+  await expect(sucursales.getByText('Casa Central', { exact: true })).toBeVisible()
+  await expect(sucursales.getByText('Sucursal Villa Morra', { exact: true })).toBeVisible()
+  await expect(page.getByText('Las sucursales se administran con una cuenta real')).toHaveCount(0)
   await expect(page.getByText('Cargando sucursales…')).toHaveCount(0)
-  await page.goto('/configuracion/comercial')
+  await expect(page.getByTestId('tiendas-bloque').getByText('Actual', { exact: true })).toBeVisible()
+  await page.goto('/configuracion/ventas-cobros')
   await expect(page.getByTestId('lista-precio-fila').first()).toBeVisible()
   await expect(page.getByText('Las listas de precios se configuran con una cuenta real')).toHaveCount(0)
 
   // El interruptor de seguro tiene nombre accesible y no expone atributos raros.
-  await page.goto('/configuracion/comercial')
+  await page.goto('/configuracion/ventas-cobros')
   await expect(page.getByRole('switch', { name: 'Aplica seguro' })).toBeVisible()
 })
 
@@ -563,7 +605,9 @@ test('la entrada /demo no duplica la guía y el PIN está siempre a la vista (#2
   await expect(page.getByText('Ventas y clientes.')).toBeVisible()
   await expect(page.getByText('Operación completa.')).toBeVisible()
 
-  // "Ingresar otro PIN" está abierto: el campo se ve sin desplegar nada.
+  // "Ingresar otro PIN" queda plegado: se despliega con un toque.
+  await expect(page.locator('#demo-pin')).toBeHidden()
+  await page.getByTestId('demo-pin-toggle').click()
   const pin = page.locator('#demo-pin')
   await expect(pin).toBeVisible()
   mkdirSync('test-results/qa-235', { recursive: true })
@@ -657,7 +701,7 @@ test('demo: el borrador del POS se suspende, se lista, se retoma y se descarta',
   await page.getByTestId('pos-suspendidas').click()
   const lista2 = page.getByRole('dialog', { name: 'Ventas suspendidas' })
   await lista2.getByRole('button', { name: 'Descartar' }).click()
-  await page.getByRole('dialog', { name: 'Descartar venta suspendida' }).getByRole('button', { name: 'Descartar' }).click()
+  await page.getByRole('alertdialog', { name: 'Descartar venta suspendida' }).getByRole('button', { name: 'Descartar' }).click()
   await expect(lista2.getByText('No hay borradores guardados en este navegador.')).toBeVisible()
 
   expect(llamadas, `llamadas al API dentro de la demo: ${llamadas.join(', ')}`).toEqual([])
@@ -708,7 +752,7 @@ test('demo: el POS reserva un IMEI de la demo y la línea queda con el serial', 
   await carrito.getByRole('button', { name: /^(Elegir|Cambiar) IMEI de / }).first().click()
   const dialogo = page.getByRole('dialog', { name: /Elegir IMEI/ })
   await expect(dialogo.getByText('Equipo físico / IMEI')).toBeVisible()
-  const reservar = dialogo.getByRole('button', { name: 'Reservar este' }).first()
+  const reservar = dialogo.getByRole('button', { name: 'Elegir' }).first()
   await expect(reservar).toBeVisible()
   await reservar.click()
 
