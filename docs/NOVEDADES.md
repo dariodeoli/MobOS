@@ -20,7 +20,9 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 - **Inventario:** se puede llevar el saldo de cada producto **por ubicación/sector** dentro de una sucursal (no solo el total); los conteos por sector ajustan ese saldo en la misma operación, y si un producto todavía no tiene saldo en una ubicación el conteo se rechaza en vez de inventar dónde estaba.
 - **Inventario:** quedan bloqueadas las ediciones viejas de stock (ventas, ajustes, recepciones, edición manual) sobre productos que ya se manejan por ubicación, para que los totales no se pisen.
 - **Inventario:** las filas de «Equipos por estado» quedan alineadas en columnas para leerlas de un vistazo.
-- **Demo:** el dueño puede recorrer la demo «cambiando de vista» (Dueño / Técnico / Cliente) sin crear sesiones reales ni tocar datos; la vista Cliente abre el portal público con datos de ejemplo.
+- **Inventario:** en Unidades, los filtros (Tipo, Estado, Sucursal, Proveedor) muestran un ícono y un punto de color por opción, para reconocer cada estado de un vistazo.
+- **Inventario:** en el catálogo de Productos (vista Tarjetas), la capacidad (128GB, 256GB…) se muestra en una cápsula aparte, destacada y sin mezclarse con el nombre.
+- **Demo:** el dueño puede recorrer la demo con «Ver como» (Dueño, Gerente, Vendedor, Caja, Técnico, Delivery) sin crear sesiones reales ni tocar datos; la vista Cliente abre el portal público con datos de ejemplo.
 - **Otros:** los campos numéricos (montos y cantidades) dejan de verse en tipografía monoespaciada y se leen con la tipografía normal de la app.
 
 ## v1.0.253 — 2026-12-02
