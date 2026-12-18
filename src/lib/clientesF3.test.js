@@ -22,7 +22,7 @@ test('Clientes preserves create/import/export payloads, validation and original 
     [
       '  async function create(event)',
       '  async function exportar()',
-      '576f43351ace32ecc98039b1e47b897132cfa1bde7c51ccf6efb31a49b70d7ca',
+      'e000372aa85036465717365652adb002e88a5e4e9550b3cae3f3f8e4b947d613',
     ],
     [
       '  async function exportar()',
@@ -37,7 +37,7 @@ test('Clientes preserves create/import/export payloads, validation and original 
     [
       '    <Modal open={crearAbierto}',
       '    </>\n    </div>\n  </SellerSection>',
-      'c09a990549c6c4401e6d6c13312d19853fd67b42914c069f977e89468c9c21ad',
+      '6c9f4c3bb06b358ed2105201fe0ebbfa63f1263d9ce566b59777eb6f493ec51b',
     ],
   ])
     assert.equal(digest(between(originalHandlers, start, end)), expected)
@@ -45,9 +45,13 @@ test('Clientes preserves create/import/export payloads, validation and original 
 
 test('Clientes preserves reviewed fiscal profile and unchanged summary/communication engines', () => {
   for (const [file, expected] of [
+    // Módulo Mayoristas: ficha y resumen ocultan el tipo/solicitud mayorista con el módulo apagado (useModulos).
+    // Rediseño página de cliente: solo estructura visual (encabezado, KPI, columna lateral); la lógica no cambió.
     // #498: alta/edición fiscal demo y geometría de teclado revisadas; cubierta por ruc498-identidad frontend y demoBillingIdentities.
-    ['CustomerProfile.jsx', 'fc75fbf655aee76c78b754cb12eddff12a13ee3d60498535eadaeafe3c4af427'],
-    ['ClienteResumenPopup.jsx', 'a12e1ed5afa6d281167d0f105f573f3eac7b9d3054e64371a3eb09193163c98a'],
+    // Historial del cliente: filtros por tipo/período, totales y apertura del pedido desde la cronología.
+    // Demo funcional: las acciones de la ficha (etiquetas, direcciones, notas, seguimientos, puntos, solicitudes) se aplican en la sesión demo.
+    ['CustomerProfile.jsx', '78435c45483a410311172b35d904910e230a9dc8cdda40b758ee64d02293591a'],
+    ['ClienteResumenPopup.jsx', 'd8fd0e032ca0542a911b6582621971099fa2cad69fa810b7398d4798e91cc510'],
     [
       'CustomerCommunicationCard.jsx',
       '0e4be9e86ebc7167a8651ff7ee4c3ca063db1aff3c72e00e0b3f911bb42cf407',

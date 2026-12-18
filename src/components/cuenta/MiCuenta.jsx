@@ -8,7 +8,8 @@ import Avatar from '@/components/shared/Avatar'
 import SesionDispositivo from '@/components/shared/SesionDispositivo'
 import PanelDerecho from '@/components/shared/PanelDerecho'
 import FieldRow from '@/components/shared/FieldRow'
-import { Aviso, Button, Card, ConfirmDialog, Input, Skeleton, useToast } from '@/components/ui'
+import { Aviso, Button, Card, Input, Skeleton, useToast } from '@/components/ui'
+import PopupConfirmar from '@/components/shared/PopupConfirmar'
 import { PreferenciasContenido } from '@/components/app/Preferencias'
 import { etiquetaRol } from '@/lib/roles'
 import { getAvatarDataUrl, olvidarAvatar } from '@/lib/userAvatar'
@@ -16,6 +17,7 @@ import '@/components/control/config/configTouch.css'
 import { copiarAlPortapapeles } from '@/utils/portapapeles'
 import AjustesIPhone from '@/components/cuenta/AjustesIPhone'
 import EliminarCuenta from '@/components/cuenta/EliminarCuenta'
+import McpConexiones from '@/components/control/config/McpConexiones'
 
 // Mi cuenta (#253): la superficie PERSONAL de cualquier rol. Perfil (nombre,
 // correo y foto), preferencias del dispositivo (bloqueo por inactividad y
@@ -258,11 +260,12 @@ export default function MiCuenta({ preferencias, onCambiarPreferencias }) {
           {sesiones.length === 0 && <p className="text-sm text-mute">No hay sesiones activas.</p>}
         </Card>
 
+        <McpConexiones />
         <AjustesIPhone puedeAjustarEquipo={usuario?.role === 'ADMIN' || Boolean(sesion?.esPropietario)} esDemo={esDemo} />
         <EliminarCuenta esDemo={esDemo} />
       </PanelDerecho>
 
-      <ConfirmDialog
+      <PopupConfirmar
         open={Boolean(aRevocar)}
         onCancel={() => setARevocar(null)}
         onConfirm={() => revocar(aRevocar)}
@@ -272,7 +275,7 @@ export default function MiCuenta({ preferencias, onCambiarPreferencias }) {
         variant="danger"
         busy={revocando}
       />
-      <ConfirmDialog
+      <PopupConfirmar
         open={aRevocarDemas}
         onCancel={() => setARevocarDemas(false)}
         onConfirm={revocarDemas}

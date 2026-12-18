@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSesion } from '@/lib/sesion'
 import { Aviso, Button, Input, Label, PasswordInput, Select } from '@/components/ui'
-import PinSegmentado from '@/components/shared/PinSegmentado'
+import PinPad from '@/components/shared/PinPad'
 import Icon from '@/components/shared/Icon'
 import EmailField from '@/components/shared/EmailField'
 import { rutaInterna } from '@/lib/urls'
@@ -62,7 +62,7 @@ export default function Login() {
   useEffect(() => {
     if (modo !== 'entrar' || estado !== 'dentro' || !usuario) return
     const next = rutaInterna(new URLSearchParams(window.location.search).get('next'))
-    window.location.assign(next || (usuario.role === 'REPARTIDOR' ? '/delivery/repartos' : '/ventas'))
+    window.location.assign(next || (usuario.role === 'REPARTIDOR' ? '/delivery/repartos' : usuario.role === 'COMPRAS' ? '/abastecimiento' : '/ventas'))
   }, [modo, estado, usuario])
 
   function showCompany(result) {
@@ -332,10 +332,10 @@ export default function Login() {
         )}
         <AuthPanelHeader compacto />
 
-        <h1 className={cn('mb-1 text-2xl font-semibold sm:text-[1.7rem]', ios && 'mb-3 text-xl sm:text-xl')}>
+        <h1 className="mb-1 text-2xl font-semibold sm:text-[1.7rem]">
           {crear ? 'Creá la cuenta de tu tienda' : <><span className={['vendedor', 'setup'].includes(etapa) ? 'login-pin-titulo-base' : undefined}>Entrá a tu tienda</span>{['vendedor', 'setup'].includes(etapa) && <span className="login-pin-tienda">{nombreEmpresa || 'Tu tienda'}</span>}</>}
         </h1>
-        {!crear && etapa !== 'tienda' && !ios && <p className="login-intro mb-5 text-sm leading-6 text-mute lg:mb-4">Usá Google o ingresá con el correo de tu tienda.</p>}
+        {!crear && etapa !== 'tienda' && <p className="login-intro mb-5 text-sm leading-6 text-mute lg:mb-4">Usá Google o ingresá con el correo de tu tienda.</p>}
         {crear && <p className="mb-5 text-sm leading-6 text-mute lg:mb-4">Empezá con Google o creá tu acceso con correo.</p>}
 
         <form data-etapa={etapa} onSubmit={enviar} className="auth-form space-y-4 lg:space-y-3">
@@ -351,7 +351,7 @@ export default function Login() {
           </>}
 
           {modo === 'entrar' && etapa === 'setup' ? (
-            <><div className="login-tienda-resumen rounded-xl border border-fono-dark/20 bg-fono-dark/5 px-4 py-3"><span className="text-xs text-mute">Tienda creada</span><strong className="mt-1 block text-sm text-fono-dark">{nombreEmpresa || 'Tu tienda'}</strong></div><div className="pt-1"><h2 className="text-base font-semibold text-fore">Elegí tu PIN de administrador</h2><p className="mt-1 text-xs leading-5 text-mute">Este PIN abre el modo ventas y te identifica en cada operación. El resto lo configurás dentro de la app.</p><Label className="mt-4" htmlFor="setup-pin">PIN de 4 dígitos</Label><PinSegmentado id="setup-pin" discreto disabled={cargando} autoFocus value={setupPin} onChange={(next) => { setError(''); setSetupPin(next) }} className="mt-2" /><p className="mt-2 text-center text-xs font-medium text-fono-dark">Usá solo 4 dígitos.</p></div></>
+            <><div className="login-tienda-resumen rounded-xl border border-fono-dark/20 bg-fono-dark/5 px-4 py-3"><span className="text-xs text-mute">Tienda creada</span><strong className="mt-1 block text-sm text-fono-dark">{nombreEmpresa || 'Tu tienda'}</strong></div><div className="pt-1"><h2 className="text-base font-semibold text-fore">Elegí tu PIN de administrador</h2><p className="mt-1 text-xs leading-5 text-mute">Este PIN abre el modo ventas y te identifica en cada operación. El resto lo configurás dentro de la app.</p><Label className="mt-4" htmlFor="setup-pin">PIN de 4 dígitos</Label><PinPad id="setup-pin" discreto disabled={cargando} autoFocus value={setupPin} onChange={(next) => { setError(''); setSetupPin(next) }} className="mt-2" /><p className="mt-2 text-center text-xs font-medium text-fono-dark">Usá solo 4 dígitos.</p></div></>
           ) : modo === 'entrar' && etapa === 'tienda' ? (
             <div className="space-y-2">
               <p className="text-sm leading-6 text-mute">{ios ? 'Tu cuenta' : 'Tu cuenta de Google'} tiene acceso a más de una tienda. Elegí con cuál querés entrar.</p>
@@ -370,7 +370,7 @@ export default function Login() {
           ) : modo === 'entrar' && etapa === 'vendedor' ? (
             <>
               <div className="login-tienda-resumen rounded-xl border border-fono-dark/20 bg-fono-dark/5 px-4 py-3"><span className="text-xs text-mute">Empresa</span><strong className="mt-1 block text-sm text-fono-dark">{nombreEmpresa || 'Tu empresa'}</strong></div>
-              <div><Label htmlFor="seller-pin">PIN de vendedor</Label><PinSegmentado id="seller-pin" discreto disabled={cargando} autoFocus value={pin} onChange={(next) => { setError(''); setPin(next) }} invalido={Boolean(error)} className="mt-2" /><p className="login-pin-ayuda mt-2 text-center text-xs text-mute">Tu PIN identifica tu usuario y tus permisos.</p></div>
+              <div><Label htmlFor="seller-pin">PIN de vendedor</Label><PinPad id="seller-pin" discreto disabled={cargando} autoFocus value={pin} onChange={(next) => { setError(''); setPin(next) }} invalido={Boolean(error)} className="mt-2" /><p className="login-pin-ayuda mt-2 text-center text-xs text-mute">Tu PIN identifica tu usuario y tus permisos.</p></div>
               <details className="group">
                 <summary className="cursor-pointer text-center text-xs text-mute hover:text-fore">¿No sabés tu PIN? Elegí tu usuario</summary>
                 <Select id="seller" aria-label="Elegí tu usuario" value={vendedorId} onChange={(e) => setVendedorId(e.target.value)} className="mt-2 w-full"><option value="">Seleccioná tu usuario</option>{vendedores.map((v) => <option key={v.id} value={v.id}>{v.name || v.nombre || v.email}</option>)}</Select>
@@ -386,7 +386,7 @@ export default function Login() {
               id="mail"
               value={f.correo}
               onChange={(value) => setF((x) => ({ ...x, correo: value }))}
-              placeholder={ios ? 'Correo de tu tienda' : 'vos@tutienda.com'}
+              placeholder="vos@tutienda.com"
               autoCapitalize="none"
               autoCorrect="off"
               autoComplete="email"
@@ -400,12 +400,12 @@ export default function Login() {
               id="pass"
               value={f.clave}
               onChange={set('clave')}
-              placeholder={crear ? 'Mínimo 8 caracteres' : ios ? 'Contraseña' : '••••••••'}
+              placeholder={crear ? 'Mínimo 8 caracteres' : '••••••••'}
               autoComplete={crear ? 'new-password' : 'current-password'}
             />
           </div>
           {/* Llevamos el correo ya escrito para no volver a tipearlo en recuperación. */}
-          <div className="login-recuperar -mt-1 flex flex-wrap items-center justify-between gap-x-3 text-xs"><Link to={`/restablecer-contrasena${f.correo?.trim() ? `?email=${encodeURIComponent(f.correo.trim())}` : ''}`} className="inline-flex min-h-11 items-center text-mute hover:text-fore">¿Olvidaste tu contraseña? Recuperar</Link>{!ios && <Link to={`/recuperar-empresa${f.correo?.trim() ? `?email=${encodeURIComponent(f.correo.trim())}` : ''}`} className="inline-flex min-h-11 items-center text-mute hover:text-fore">¿Archivaste tu empresa? Recuperala</Link>}</div>
+          <div className="login-recuperar -mt-1 flex flex-wrap items-center justify-between gap-x-3 text-xs"><Link to={`/restablecer-contrasena${f.correo?.trim() ? `?email=${encodeURIComponent(f.correo.trim())}` : ''}`} className="inline-flex min-h-11 items-center text-mute hover:text-fore">¿Olvidaste tu contraseña? Recuperar</Link><Link to={`/recuperar-empresa${f.correo?.trim() ? `?email=${encodeURIComponent(f.correo.trim())}` : ''}`} className="inline-flex min-h-11 items-center text-mute hover:text-fore">¿Archivaste tu empresa? Recuperala</Link></div>
           </>}
 
           {error && (

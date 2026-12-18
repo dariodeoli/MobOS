@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { actualizarProductoDemo, desactivarProductoDemo } from '@/lib/demo/productos'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useModulos } from '@/lib/useModulos'
 import { Link } from 'react-router-dom'
 import { Aviso, Badge, Button, EmptyState, Input, Label, Money, MoneyInput, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import ModeloCatalogoField from '@/components/shared/ModeloCatalogoField'
+import CampoVarianteCatalogo from '@/components/shared/CampoVarianteCatalogo'
 import VentanaDetalle from '@/components/shared/VentanaDetalle'
+import Popup from '@/components/shared/Popup'
 import Icon from '@/components/shared/Icon'
+import MenuSecundario from '@/components/shared/MenuSecundario'
+import './productosRediseno.css'
 import { copiarAlPortapapeles } from '@/utils/portapapeles'
 import Cronologia from '@/components/shared/Cronologia'
 import MedidorBateria from '@/components/shared/MedidorBateria'
@@ -19,6 +26,7 @@ import { ROTULO_SECCION } from '@/components/shared/tabla'
 import { GRILLA_DOS_COLUMNAS } from '@/components/shared/formulario'
 import { demoInventorySeed, listDemoTransfers, listDemoUnits } from '@/lib/demoInventory'
 import { eventosDemo } from '@/components/productos/kardexDemo'
+import { fuentesHistoriaDemo } from '@/lib/demoHistoria'
 import { cn } from '@/lib/utils'
 import GaleriaFotosProducto from '@/components/productos/GaleriaFotosProducto'
 import FotoProducto from '@/components/shared/FotoProducto'
@@ -53,17 +61,24 @@ const esCompraRecibida = (action) => /recibida/i.test(String(action || ''))
 // Detalle premium de un producto: resumen operativo, stock por estado, equipos
 // (IMEI), kardex, precios, compras, historial y edición para administración o
 // gerencia.
-export default function ProductoDetalle({ product, canManage, esDemo, onClose, onChanged, onSell }) {
+export default function ProductoDetalle({ product, canManage, esDemo, onClose, onChanged, onSell, onAnterior, onSiguiente, posicion }) {
+  // El enlace a Inventario existe solo con el módulo «Inventario por unidades».
+  const { vistaVisible, activo: moduloOn } = useModulos()
+  const mayoristasOn = moduloOn('mayoristas')
   const toast = useToast()
   const [current, setCurrent] = useState(product)
   const { sucursal } = useSesion()
   const [units, setUnits] = useState([])
   const [loadingUnits, setLoadingUnits] = useState(!esDemo)
+  const pedidoUnidades = useRef(0)
   // #286: si la carga falla se dice (con reintento) en vez de mostrar «no tiene
   // unidades» aunque existan.
   const [errorUnits, setErrorUnits] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // Sumar stock rápido: solo productos que se controlan por cantidad (sin IMEI).
+  const [sumarAbierto, setSumarAbierto] = useState(false)
+  const [sumarCantidad, setSumarCantidad] = useState('')
   const [editando, setEditando] = useState(false)
   const [cronologiaAbierta, setCronologiaAbierta] = useState(false)
   const [kardexAbierto, setKardexAbierto] = useState(false)
@@ -91,7 +106,7 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
     compatibles: modelosCompatibles(product).join(', '),
   }))
 
-  const loadUnits = useCallback(async () => {
+  const loadUnits = useCallback(async (reintento = 0) => {
     if (!current?.id) { setLoadingUnits(false); return }
     // Demo (#306): las unidades ficticias ya existen en el inventario del demo;
     // se leen del store local en vez de decir que hacen falta una cuenta real.
@@ -101,6 +116,9 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
       setUnits(listDemoUnits('', 'active').filter((unidad) => unidad.productId === current.id))
       return
     }
+    // Solo la última consulta escribe: al cambiar de sucursal la anterior se
+    // descarta (su error CONTEXT_CHANGED no puede pisar la lectura vigente).
+    const pedido = ++pedidoUnidades.current
     setLoadingUnits(true)
     setErrorUnits('')
     try {
@@ -111,11 +129,16 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
       const query = new URLSearchParams({ productId: current.id })
       if (sucursal?.id) query.set('branchId', sucursal.id)
       const rows = await api.get(`/api/inventory-units?${query.toString()}`)
+      if (pedido !== pedidoUnidades.current) return
       setUnits(Array.isArray(rows) ? rows : [])
     } catch (cause) {
+      if (pedido !== pedidoUnidades.current) return
+      // Cambiar de sucursal renueva el contexto de acceso con la consulta ya en
+      // vuelo: no es un fallo, se vuelve a leer con el contexto nuevo.
+      if (cause?.code === 'CONTEXT_CHANGED' && reintento < 2) return loadUnits(reintento + 1)
       setUnits([])
       setErrorUnits(cause?.message || 'No se pudieron cargar los equipos de este producto.')
-    } finally { setLoadingUnits(false) }
+    } finally { if (pedido === pedidoUnidades.current) setLoadingUnits(false) }
   }, [current?.id, esDemo, sucursal?.id])
   useEffect(() => { loadUnits() }, [loadUnits])
   useEffect(() => {
@@ -136,6 +159,9 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
     if (esDemo && unidadesDemo.length) return unidadesDemo.filter((unidad) => unidad.status === 'AVAILABLE' && !unidad.removedAt).length
     return Number(current?.stock ?? 0)
   }, [esDemo, unidadesDemo, current?.stock])
+  // Sin unidades con IMEI el stock es un contador: se puede sumar a mano. Los
+  // equipos entran siempre por unidad (Recibir unidad), nunca por cantidad.
+  const porCantidad = !loadingUnits && !errorUnits && units.length === 0 && !unidadesDemo.length && current?.stockKind !== 'EQUIPO'
   const productoKardex = useMemo(() => (esDemo ? { ...current, stock: stockMostrado } : current), [esDemo, current, stockMostrado])
 
   const resumen = useMemo(() => {
@@ -168,7 +194,7 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
   // revisiones, bajas y traslados) alimentan kardex y compras sin API.
   const eventosDemoProducto = useMemo(() => {
     if (!esDemo) return []
-    return eventosDemo({ producto: productoKardex, unidades: unidadesDemo, transferencias: listDemoTransfers() })
+    return eventosDemo({ producto: productoKardex, unidades: unidadesDemo, transferencias: listDemoTransfers(), historia: fuentesHistoriaDemo() })
   }, [esDemo, productoKardex, unidadesDemo])
   const comprasFilas = esDemo
     ? eventosDemoProducto.filter((evento) => evento.kind === 'COMPRA').map((evento) => ({
@@ -214,18 +240,33 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
         accessoryCategory: form.accesorio || null,
         compatibleModels: parseModelosCompatibles(form.compatibles),
       }
-      const updated = await api.patch('/api/products', payload)
+      const updated = esDemo ? actualizarProductoDemo(current, payload) : await api.patch('/api/products', payload)
       setCurrent(updated)
       setEditando(false)
       toast.success('Producto actualizado.')
       onChanged?.()
     } catch (cause) { setError(cause?.message || 'No se pudo actualizar el producto.') } finally { setBusy(false) }
   }
+  async function sumarStock() {
+    const cantidad = Number(sumarCantidad)
+    if (busy || !current?.id || !Number.isInteger(cantidad) || cantidad <= 0) return
+    setBusy(true); setError('')
+    try {
+      const payload = { id: current.id, stock: Number(current.stock ?? 0) + cantidad }
+      const updated = esDemo ? actualizarProductoDemo(current, payload) : await api.patch('/api/products', payload)
+      setCurrent(updated)
+      setSumarAbierto(false)
+      setSumarCantidad('')
+      toast.success(`Stock actualizado: ${Number(updated?.stock ?? payload.stock)} ${Number(updated?.stock ?? payload.stock) === 1 ? 'unidad' : 'unidades'}.`)
+      onChanged?.()
+    } catch (cause) { setError(cause?.message || 'No se pudo sumar el stock.'); setSumarAbierto(false) } finally { setBusy(false) }
+  }
   async function desactivar() {
     if (busy || !current?.id) return
     setBusy(true); setError('')
     try {
-      await api.delete(`/api/products?id=${encodeURIComponent(current.id)}`)
+      if (esDemo) desactivarProductoDemo(current.id)
+      else await api.delete(`/api/products?id=${encodeURIComponent(current.id)}`)
       toast.success('Producto desactivado.')
       onChanged?.()
       onClose?.()
@@ -235,7 +276,7 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
   return (
     <>
       <VentanaDetalle open onClose={onClose} title={nombre(current)} size="xl">
-      <div className="space-y-5">
+      <div className="prod-ficha space-y-5">
         {/* #306: índice de secciones, fijo arriba mientras se recorre la ficha. */}
         <nav className="-mx-4 -mt-4 sticky top-0 z-20 flex gap-1.5 overflow-x-auto border-b border-ink-600 bg-ink-800 px-4 py-2 sm:-mx-5 sm:-mt-5 sm:px-5" role="tablist" aria-label="Secciones del producto" data-testid="producto-secciones">
           {SECCIONES.map((seccion) => (
@@ -253,8 +294,15 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
           ))}
         </nav>
 
-        <section id="producto-seccion-resumen" data-testid="producto-seccion-resumen" className="space-y-5">
-          <div className="rounded-2xl border border-ink-600 bg-gradient-to-br from-ink-800 to-ink-800/40 p-4">
+        <section id="producto-seccion-resumen" data-testid="producto-seccion-resumen" className="prod-ficha__resumen space-y-5">
+          <div className="rounded-2xl border border-ink-600 bg-gradient-to-br from-ink-800 to-ink-800/40 p-4 prod-ficha__hero">
+            {(onAnterior || onSiguiente) && (
+              <div className="prod-ficha__pager" data-testid="producto-pager">
+                <button type="button" onClick={onAnterior} disabled={!onAnterior || busy} aria-label="Producto anterior" title="Producto anterior" data-testid="producto-anterior"><Icon name="chevron" className="h-4 w-4 rotate-90" /></button>
+                {posicion && <span aria-live="polite">{posicion}</span>}
+                <button type="button" onClick={onSiguiente} disabled={!onSiguiente || busy} aria-label="Producto siguiente" title="Producto siguiente" data-testid="producto-siguiente"><Icon name="chevron" className="h-4 w-4 -rotate-90" /></button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Badge color={current?.condition === 'NEW' ? 'green' : 'orange'}>{CONDITION[current?.condition] || current?.condition || 'Nuevo'}</Badge>
               <Badge color="slate">{categoria(current) || 'Sin categoría'}</Badge>
@@ -272,15 +320,16 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
             <p className="mt-1 text-xs text-mute">{current?.branch?.name || ''}{current?.branchId && !current?.branch?.name ? 'Sucursal asignada' : ''}</p>
             <div className="mt-4 flex flex-wrap items-end gap-4">
               <div><p className="text-xs text-mute">Precio de venta</p><p className="text-2xl font-bold tabular-nums text-fono-light">{precio(current) > 0 ? <Money value={precio(current)} /> : '—'}</p></div>
-              {mayorista(current) > 0 && <div><p className="text-xs text-mute">Mayorista</p><p className="text-lg font-semibold tabular-nums"><Money value={mayorista(current)} /></p></div>}
+              {mayoristasOn && mayorista(current) > 0 && <div><p className="text-xs text-mute">Mayorista</p><p className="text-lg font-semibold tabular-nums"><Money value={mayorista(current)} /></p></div>}
               {current?.priceUsd != null && Number(current.priceUsd) > 0 && <div><p className="text-xs text-mute">En dólares</p><p className="text-lg font-semibold tabular-nums"><Money value={current.priceUsd} currency="USD" /></p></div>}
               <div className="ml-auto text-right"><p className="text-xs text-mute">Stock</p><p className="text-2xl font-bold tabular-nums" data-testid="producto-stock">{stockMostrado}</p></div>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button disabled={busy} onClick={() => onSell?.(current)}>Vender</Button>
               <Button variant="outline" disabled={busy} onClick={() => setEtiquetasOpen(true)}>Etiqueta de precio</Button>
-              {canManage && !esDemo && <Button variant="outline" disabled={busy} onClick={() => { if (!editando) irASeccion('precios'); setEditando(value => !value) }}>{editando ? 'Cancelar edición' : 'Editar'}</Button>}
-              {canManage && !esDemo && <button type="button" disabled={busy} onClick={desactivar} className="rounded-lg border border-ink-500 px-3 py-2 text-xs font-semibold text-mute transition hover:border-bad hover:text-bad">Desactivar</button>}
+              {canManage && porCantidad && <Button variant="outline" disabled={busy} data-testid="producto-sumar-stock" onClick={() => { setSumarCantidad(''); setSumarAbierto(true) }}><Icon name="plus" className="h-4 w-4" />Sumar stock</Button>}
+              {canManage && <Button variant="outline" disabled={busy} onClick={() => { if (!editando) irASeccion('precios'); setEditando(value => !value) }}>{editando ? 'Cancelar edición' : 'Editar'}</Button>}
+              {canManage && <MenuSecundario direccion="abajo" acciones={[{ icon: 'trash', label: 'Desactivar', disabled: busy, onClick: desactivar }]} />}
             </div>
             {error && <Aviso tono="error" className="mt-3">{error}</Aviso>}
           </div>
@@ -319,7 +368,7 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
               pasa a la vista de Unidades acotada a este producto. */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={ROTULO_SECCION}>Equipos por estado</h3>
-            {units.length > 0 && (
+            {units.length > 0 && vistaVisible('unidades') && (
               <Link
                 to={`/stock/unidades?producto=${encodeURIComponent(current.id)}${current.sku ? `&q=${encodeURIComponent(current.sku)}` : ''}`}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1 text-[11px] font-semibold text-fono-light transition hover:border-fono/40"
@@ -379,7 +428,7 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
           </div>
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             <div className="rounded-xl bg-ink-800/60 p-3"><p className="text-xs text-mute">Precio de venta</p><p className="mt-1 font-semibold">{precio(current) > 0 ? <Money value={precio(current)} /> : '—'}</p></div>
-            <div className="rounded-xl bg-ink-800/60 p-3"><p className="text-xs text-mute">Mayorista</p><p className="mt-1 font-semibold">{mayorista(current) > 0 ? <Money value={mayorista(current)} /> : '—'}</p></div>
+            {mayoristasOn && <div className="rounded-xl bg-ink-800/60 p-3"><p className="text-xs text-mute">Mayorista</p><p className="mt-1 font-semibold">{mayorista(current) > 0 ? <Money value={mayorista(current)} /> : '—'}</p></div>}
             <div className="rounded-xl bg-ink-800/60 p-3"><p className="text-xs text-mute">En dólares</p><p className="mt-1 font-semibold">{current?.priceUsd != null && Number(current.priceUsd) > 0 ? <Money value={current.priceUsd} currency="USD" /> : '—'}</p></div>
             <div className="rounded-xl bg-ink-800/60 p-3"><p className="text-xs text-mute">Costo</p><p className="mt-1 font-semibold">{costoUnitario > 0 ? <Money value={costoUnitario} /> : <span className="text-warn">pendiente</span>}</p></div>
             <div className="rounded-xl bg-ink-800/60 p-3"><p className="text-xs text-mute">Margen</p><p className="mt-1 font-semibold">{costoUnitario > 0 && precio(current) > 0 ? <><Money value={margen} /> <span className="text-xs font-normal text-mute">{formatPercent(margenPct)}%</span></> : '—'}</p></div>
@@ -394,11 +443,11 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
               <div><Label htmlFor="accesorio">Tipo de accesorio</Label><Select id="accesorio" value={form.accesorio} onChange={event => setForm(current => ({ ...current, accesorio: event.target.value }))}><option value="">No es accesorio</option>{CLAVES_ACCESORIO.map(clave => <option key={clave} value={clave}>{CATEGORIAS_ACCESORIO[clave].singular}</option>)}</Select></div>
               <div><Label htmlFor="compatibles">Compatible con</Label><Input id="compatibles" value={form.compatibles} onChange={event => setForm(current => ({ ...current, compatibles: event.target.value }))} placeholder="iPhone 17 Pro, iPhone 17" /></div>
               <div><Label htmlFor="condicion">Condición</Label><Select id="condicion" value={form.condicion} onChange={event => setForm(current => ({ ...current, condicion: event.target.value }))}>{Object.entries(CONDITION).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></div>
-              <div><Label htmlFor="modelo">Modelo</Label><Input id="modelo" value={form.modelo} onChange={event => setForm(current => ({ ...current, modelo: event.target.value }))} placeholder="Ej. iPhone 15 Pro Max" /></div>
-              <div><Label htmlFor="color">Color</Label><Input id="color" value={form.color} onChange={event => setForm(current => ({ ...current, color: event.target.value }))} placeholder="Ej. Titanio Negro" /></div>
-              <div><Label htmlFor="capacidad">Capacidad</Label><Input id="capacidad" value={form.capacidad} onChange={event => setForm(current => ({ ...current, capacidad: event.target.value }))} placeholder="Ej. 256GB" /></div>
+              <div><Label htmlFor="modelo">Modelo</Label><ModeloCatalogoField id="modelo" testId="producto-modelo" value={form.modelo} onChange={modelo => setForm(current => ({ ...current, modelo }))} placeholder="Buscar modelo (ej. 15 pro max)" /></div>
+              <div><Label htmlFor="capacidad">Capacidad</Label><CampoVarianteCatalogo id="capacidad" campo="capacidad" modelo={form.modelo} value={form.capacidad} onChange={capacidad => setForm(current => ({ ...current, capacidad }))} vacio="Sin capacidad" placeholder="Ej. 256GB" /></div>
+              <div><Label htmlFor="color">Color</Label><CampoVarianteCatalogo id="color" campo="color" modelo={form.modelo} value={form.color} onChange={color => setForm(current => ({ ...current, color }))} vacio="Sin color" placeholder="Ej. Titanio Negro" /></div>
               <div><Label htmlFor="precio-de-venta-gs">Precio de venta (Gs)</Label><MoneyInput id="precio-de-venta-gs" value={form.precio} onValueChange={value => setForm(current => ({ ...current, precio: value === '' ? '' : String(value) }))} /></div>
-              <div><Label htmlFor="precio-mayorista-gs">Precio mayorista (Gs)</Label><MoneyInput id="precio-mayorista-gs" value={form.mayorista} onValueChange={value => setForm(current => ({ ...current, mayorista: value === '' ? '' : String(value) }))} /></div>
+              {mayoristasOn && <div><Label htmlFor="precio-mayorista-gs">Precio mayorista (Gs)</Label><MoneyInput id="precio-mayorista-gs" value={form.mayorista} onValueChange={value => setForm(current => ({ ...current, mayorista: value === '' ? '' : String(value) }))} /></div>}
               <div><Label htmlFor="costo-gs">Costo (Gs)</Label><MoneyInput id="costo-gs" value={form.costo} onValueChange={value => setForm(current => ({ ...current, costo: value === '' ? '' : String(value) }))} /></div>
               <div><Label htmlFor="seguro">Seguro (%)</Label><PercentField id="seguro" value={form.seguro} onChange={value => setForm(current => ({ ...current, seguro: value }))} placeholder="Ej. 2" /></div>
               <div><Label htmlFor="umbral-de-reposicion">Umbral de reposición</Label><Input id="umbral-de-reposicion" inputMode="numeric" value={form.umbral} onChange={event => setForm(current => ({ ...current, umbral: event.target.value.replace(/\D/g, '') }))} placeholder="Ej. 3" /></div>
@@ -469,6 +518,29 @@ export default function ProductoDetalle({ product, canManage, esDemo, onClose, o
         </section>
       </div>
       </VentanaDetalle>
+      <Popup
+        open={sumarAbierto}
+        onClose={() => setSumarAbierto(false)}
+        busy={busy}
+        tipo="formulario"
+        tamano="sm"
+        title="Sumar stock"
+        description={`${nombre(current)} · hoy hay ${stockMostrado}`}
+        testId="producto-sumar-stock-popup"
+        acciones={{
+          primaria: {
+            label: busy ? 'Guardando…' : Number(sumarCantidad) > 0 ? `Sumar · quedan ${stockMostrado + Number(sumarCantidad)}` : 'Sumar',
+            onClick: sumarStock,
+            disabled: busy || !(Number(sumarCantidad) > 0),
+          },
+        }}
+      >
+        <form onSubmit={event => { event.preventDefault(); sumarStock() }}>
+          <Label htmlFor="sumar-stock-cantidad">Cuántas unidades entran</Label>
+          <Input id="sumar-stock-cantidad" autoFocus inputMode="numeric" maxLength={6} className="tabular-nums" value={sumarCantidad} onChange={event => setSumarCantidad(event.target.value.replace(/\D/g, ''))} placeholder="Ej. 10" />
+          <p className="mt-1 text-[11px] text-mute">Queda registrado en el kardex del producto. Para una compra con proveedor y costo, usá Compras.</p>
+        </form>
+      </Popup>
       <EtiquetasProductoModal open={etiquetasOpen} onClose={() => setEtiquetasOpen(false)} productos={[current]} seleccionInicial={[current?.id || current?.sku]} />
     </>
   )

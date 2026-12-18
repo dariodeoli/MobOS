@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import BottomSheet from '@/components/shared/BottomSheet'
 import { usePantallaAngosta } from '@/hooks/usePantallaAngosta'
 import './compras.css'
@@ -8,7 +8,13 @@ import { resources } from '@/lib/api'
 import { contextoActual, getProductos } from '@/lib/storage'
 import { suppliersApi } from '@/lib/api/suppliers'
 import { leerProveedoresRecientes, recordarProveedorReciente } from '@/lib/proveedores'
-import { Badge, Button, Card, EmptyState, Input, Modal, Money, MoneyInput, Select, Skeleton, Subtabs, useToast } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, Input, Money, MoneyInput, Select, Skeleton, Stat, Subtabs, useToast } from '@/components/ui'
+import Toolbar from '@/components/shared/Toolbar'
+import SearchField from '@/components/shared/SearchField'
+import StatGrid from '@/components/shared/StatGrid'
+import '@/components/ventas/ventasF3.css'
+import '@/components/shared/gestionProfundo.css'
+import Popup from '@/components/shared/Popup'
 import ProductCombobox from '@/components/shared/ProductCombobox'
 import SupplierCombobox from '@/components/shared/SupplierCombobox'
 import { GRILLA_DOS_COLUMNAS, PIE_ACCIONES } from '@/components/shared/formulario'
@@ -19,6 +25,7 @@ import { useStockDisplay } from '@/hooks/useStockDisplay'
 import { estiloCondicion } from '@/lib/stockDisplay'
 import { familiaCondicion } from '@/lib/planilla'
 import '@/components/stock/planilla.css'
+import VentasSinStock from './VentasSinStock'
 
 // Abastecimiento · F1 (#250/#254): panel móvil «Por comprar».
 // Consume la API de necesidades de INV: consolidado por producto + condición +
@@ -44,6 +51,7 @@ const DESTINO = { PEDIDO: 'Pedido', RESERVA: 'Reserva', STOCK: 'Stock' }
 // asignar + asignado), tal como define la API de INV.
 const ESTADOS = [
   ['pendientes', 'Por comprar'],
+  ['ventas', 'Ventas sin stock'],
   ['asignadas', 'Asignadas'],
   ['compradas', 'Compradas'],
   ['recibidas', 'Recibidas'],
@@ -51,6 +59,7 @@ const ESTADOS = [
 ]
 const PARAMS_ESTADO = {
   pendientes: {},
+  ventas: {},
   asignadas: { status: 'ASIGNADA' },
   compradas: { status: 'COMPRADA' },
   recibidas: { status: 'RECIBIDA' },
@@ -95,7 +104,9 @@ export default function PorComprar() {
   const [contadores, setContadores] = useState(null)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
-  const [vista, setVista] = useState('pendientes')
+  // `?tab=ventas` (aviso de venta sin stock) abre directo la pestaña de ventas.
+  const [searchParams] = useSearchParams()
+  const [vista, setVista] = useState(() => (ESTADOS.some(([id]) => id === searchParams.get('tab')) ? searchParams.get('tab') : 'pendientes'))
   const movil = usePantallaAngosta('(min-width: 768px)')
   const [verFiltros, setVerFiltros] = useState(false)
   const [prioridad, setPrioridad] = useState('todas')
@@ -277,6 +288,7 @@ export default function PorComprar() {
   const conteoEstado = (id) => {
     if (!contadores) return null
     if (id === 'pendientes') return contadores.pendientes
+    if (id === 'ventas') return null
     return contadores.porEstado?.[PARAMS_ESTADO[id].status] ?? 0
   }
   const chipsCola = [
@@ -312,26 +324,60 @@ export default function PorComprar() {
 
 
   return (
-    <div className="compras-flujo space-y-4" data-testid="por-comprar">
-      <Card className="px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {totales && (
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-mute">
-              <Badge color="blue">{totales.grupos} grupo{totales.grupos === 1 ? '' : 's'}</Badge>
-              <Badge color="slate">{totales.unidades} unidad{totales.unidades === 1 ? '' : 'es'}</Badge>
-              {contadores?.sinCentro > 0 && <Badge color="orange">{contadores.sinCentro} sin centro</Badge>}
-              <span>Actualizado {new Date().toLocaleTimeString('es-PY', { hour: '2-digit', minute: '2-digit' })}</span>
-            </div>
-          )}
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+    <div className="compras-flujo gp ventas-f3 space-y-4" data-testid="por-comprar">
+      <Toolbar
+        plano
+        lista
+        label="Acciones de Por comprar"
+        testId="barra-por-comprar"
+        className="ventas-f3-toolbar"
+        search={(
+          <SearchField
+            ariaLabel="Buscar producto"
+            placeholder="Buscar producto o cliente…"
+            value={busqueda}
+            onChange={(evento) => setBusqueda(evento.target.value)}
+          />
+        )}
+        filters={(
+          <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <Subtabs
+              value={vista}
+              onChange={setVista}
+              className="mb-0 w-max min-w-full flex-nowrap"
+              items={ESTADOS.map(([id, label]) => {
+                const conteo = conteoEstado(id)
+                return [id, conteo == null ? label : `${label} (${conteo})`]
+              })}
+            />
+          </div>
+        )}
+        more={(
+          <>
             <Button type="button" variant="outline" onClick={cargar} disabled={cargando} aria-label="Actualizar">
               <Icon name="refresh" className="h-3.5 w-3.5" /><span className="hidden sm:inline">Actualizar</span>
             </Button>
             <Button type="button" variant="outline" onClick={() => setLibre(true)}>+ Compra libre</Button>
-            <Button type="button" onClick={() => setAgregar(true)}>+ Agregar necesidad</Button>
-          </div>
-        </div>
-      </Card>
+          </>
+        )}
+        primary={<Button type="button" onClick={() => setAgregar(true)}>+ Agregar necesidad</Button>}
+      >
+        {vista === 'ventas' ? null : movil ? (
+          <Button type="button" variant="outline" aria-expanded={verFiltros} onClick={() => setVerFiltros(true)}>
+            <Icon name="filter" className="h-4 w-4" />Filtros{filtrosActivos > 0 ? ` (${filtrosActivos})` : ''}
+          </Button>
+        ) : camposFiltros}
+      </Toolbar>
+      {vista === 'ventas' ? <VentasSinStock onCambio={cargar} busqueda={busqueda} /> : (
+        <>
+      {totales && (
+        <StatGrid testId="por-comprar-resumen" etiqueta="Resumen de lo que hay que comprar">
+          <Stat compact label="Grupos" valor={totales.grupos} />
+          <Stat compact label="Unidades" valor={totales.unidades} />
+          {contadores?.sinCentro > 0 && <Stat compact label="Sin centro" valor={contadores.sinCentro} valorClassName="text-warn" />}
+          <Stat compact label="Actualizado" valor={new Date().toLocaleTimeString('es-PY', { hour: '2-digit', minute: '2-digit', hour12: false })} />
+        </StatGrid>
+      )}
 
       {recienComprada && (
         <div role="status" data-testid="por-comprar-comprado" className="flex flex-wrap items-center gap-2 rounded-xl border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">
@@ -341,34 +387,6 @@ export default function PorComprar() {
           <Button type="button" variant="ghost" className="min-h-11 min-w-11" aria-label="Cerrar aviso" onClick={() => setRecienComprada(null)}><Icon name="close" className="h-4 w-4" /></Button>
         </div>
       )}
-
-      <div className="space-y-2">
-        <div className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <Subtabs
-            value={vista}
-            onChange={setVista}
-            className="mb-0 w-max min-w-full flex-nowrap"
-            items={ESTADOS.map(([id, label]) => {
-              const conteo = conteoEstado(id)
-              return [id, conteo == null ? label : `${label} (${conteo})`]
-            })}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {movil ? (
-            <Button type="button" variant="outline" aria-expanded={verFiltros} onClick={() => setVerFiltros(true)}>
-              <Icon name="filter" className="h-4 w-4" />Filtros{filtrosActivos > 0 ? ` (${filtrosActivos})` : ''}
-            </Button>
-          ) : camposFiltros}
-          <Input
-            aria-label="Buscar producto"
-            placeholder="Buscar producto o cliente…"
-            className="min-w-0 flex-1 sm:max-w-xs"
-            value={busqueda}
-            onChange={(evento) => setBusqueda(evento.target.value)}
-          />
-        </div>
-      </div>
 
       {movil && (
         <BottomSheet open={verFiltros} onClose={() => setVerFiltros(false)} title="Filtros de compras"
@@ -395,6 +413,7 @@ export default function PorComprar() {
           icon="box"
           title={filas.length || sinAsignar || vencidas ? 'Sin resultados con ese filtro.' : VACIO_ESTADO[vista]?.[0] || 'No hay nada por comprar.'}
           description={filas.length || sinAsignar || vencidas ? 'Probá con otra prioridad, centro o palabra.' : VACIO_ESTADO[vista]?.[1] || 'Cuando una venta o reserva necesite stock, la necesidad aparece acá.'}
+          action={filas.length ? undefined : <Button type="button" onClick={() => setAgregar(true)}>+ Agregar necesidad</Button>}
         />
       ) : (
         <div className="space-y-1.5">
@@ -471,8 +490,10 @@ export default function PorComprar() {
           })}
         </div>
       )}
+        </>
+      )}
 
-      <Modal open={Boolean(asignar)} onClose={() => !busy && setAsignar(null)} title="Asignar compra" size="corto">
+      <Popup open={Boolean(asignar)} onClose={() => !busy && setAsignar(null)} title="Asignar compra" tamano="sm">
         <p className="mt-2 text-sm text-mute">{asignar?.etiqueta}</p>
         <label htmlFor="comprador" className="mt-4 block text-sm font-semibold">Comprador</label>
         <Select id="comprador" className="mt-2 w-full" value={comprador} onChange={(evento) => setComprador(evento.target.value)}>
@@ -496,9 +517,9 @@ export default function PorComprar() {
           <Button type="button" variant="outline" onClick={() => setAsignar(null)} disabled={busy}>Volver</Button>
           <Button type="button" onClick={confirmarAsignacion} disabled={(!comprador && !centroAsignar.trim()) || busy}>{busy ? 'Asignando…' : 'Asignar'}</Button>
         </div>
-      </Modal>
+      </Popup>
 
-      <Modal open={Boolean(cancelar)} onClose={() => !busy && setCancelar(null)} title="Cancelar necesidad" size="corto">
+      <Popup open={Boolean(cancelar)} onClose={() => !busy && setCancelar(null)} title="Cancelar necesidad" tamano="sm">
         <p className="mt-2 text-sm text-mute">
           {cancelar?.producto} · {cancelar?.cantidad} unidad{cancelar?.cantidad === 1 ? '' : 'es'}. Queda registrado quién la canceló y por qué.
         </p>
@@ -508,9 +529,9 @@ export default function PorComprar() {
           <Button type="button" variant="outline" onClick={() => setCancelar(null)} disabled={busy}>Volver</Button>
           <Button type="button" variant="danger" onClick={confirmarCancelacion} disabled={motivo.trim().length < 4 || busy}>{busy ? 'Cancelando…' : 'Cancelar necesidad'}</Button>
         </div>
-      </Modal>
+      </Popup>
 
-      <Modal open={libre} onClose={() => !busy && setLibre(false)} title="Compra libre (reposición)" size="amplio">
+      <Popup open={libre} onClose={() => !busy && setLibre(false)} title="Compra libre (reposición)" tamano="lg">
         <form onSubmit={guardarCompraLibre} className="space-y-3">
           <p className="text-sm text-mute">
             Reposición adicional <b>sin cliente ni necesidad</b>: no aparece en «Por comprar» y el stock se suma recién al
@@ -557,9 +578,9 @@ export default function PorComprar() {
             <Button type="submit" disabled={busy || !libreForm.productId || !libreForm.supplierName.trim() || Number(libreForm.quantity) < 1}>{busy ? 'Registrando…' : 'Registrar compra libre'}</Button>
           </div>
         </form>
-      </Modal>
+      </Popup>
 
-      <Modal open={agregar} onClose={() => !busy && setAgregar(false)} title="Agregar necesidad" size="amplio">
+      <Popup open={agregar} onClose={() => !busy && setAgregar(false)} title="Agregar necesidad" tamano="lg">
         <form onSubmit={guardarManual} className="space-y-3">
           <div>
             <label className="block text-sm font-semibold" htmlFor="necesidad-producto">Producto</label>
@@ -595,7 +616,7 @@ export default function PorComprar() {
             <Button type="submit" disabled={!nuevo.productId || busy}>{busy ? 'Agregando…' : 'Agregar'}</Button>
           </div>
         </form>
-      </Modal>
+      </Popup>
     </div>
   )
 }

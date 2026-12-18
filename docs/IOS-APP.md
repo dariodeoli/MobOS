@@ -6,12 +6,14 @@ Capacitor y habla con `https://api.moboss.online`. Solo iPhone, bundle
 
 ## Qué incluye la v1
 
-- **Módulos:** Vender (POS), Pedidos (lista y página del pedido), Clientes y
-  Configuración (Mi cuenta, Eliminar mi cuenta, soporte, privacidad). Stock, Compras,
-  Taller, Finanzas, Análisis e Inicio quedan ocultos detrás de la bandera
-  `MODULOS_IOS` (`src/lib/plataforma.js`). Para habilitarlos todos en un build:
-  `VITE_IOS_TODOS_LOS_MODULOS=1`. Un enlace a un módulo oculto muestra «Disponible
-  pronto en la app» (con enlace a la web solo si no es de precios/pagos).
+- **Paridad con la web:** la app muestra las mismas secciones, barras («Secciones de
+  Vender», pestañas) y vistas que la web, y se rigen por los **módulos v2 de la empresa**
+  (`useModulos`), no por una lista fija de iOS (se eliminó `MODULOS_IOS` y la pantalla
+  «Disponible pronto»). Las únicas diferencias que quedan son nativas (zonas seguras,
+  teclado, hápticos, push, Keychain/PIN) y las que exige Apple: sin landing, sin alta de
+  tienda, sin planes ni cobro del plan de MobOS (3.1.1). Plan y facturación es solo
+  informativo, sin enlaces de pago. Las ventas del comercio (POS, cobros, enlaces de
+  pago) son bienes físicos y se permiten.
 - **Solo tiendas existentes:** sin landing, sin «Crear mi tienda», sin alta, sin
   planes ni precios. «Continuar con Apple», «Continuar con Google» (nativo), correo y
   contraseña, y «Probar la demo» (datos ficticios, para el revisor).
@@ -165,3 +167,15 @@ contraseña (12+ caracteres) en el campo de Información para la revisión.
 - `src/lib/plataforma.js` (plataforma, módulos), `src/lib/api/nativo.js` (Bearer y
   Keychain), `src/lib/nativo/*` (Apple, Google, escáner, push, PIN/Face ID, compartir),
   `src/components/nativo/*` (actualización, sin conexión, «Disponible pronto»).
+
+## Paridad con la web: medirla y mantenerla
+
+- `bash scripts/ios-paridad-capturas.sh [salida]` compila la app para simulador (sin ML Kit, restaura el
+  Podfile al terminar), la instala en un simulador propio (`mobos-paridad-390`, iPhone 16e, 390×844) y corre
+  los mismos pasos que la web móvil (`scripts/ios-paridad-pasos.mjs`) dentro de la WebView real, vía el
+  puente de QA `scripts/ios-paridad-puente.mjs` (solo para esta medición, no entra a la app de tienda).
+  Deja un PNG «simulador | web» por pantalla. `SKIP_BUILD=1` recaptura sin recompilar.
+- Guardia: `e2e/frontend/paridad-shell516.frontend.spec.js` (config `e2e/paridad-shell516.frontend.config.js`)
+  compara iOS simulado y web en todas las pantallas. Lista de diferencias admitidas y su motivo:
+  `docs/rediseno/ios-paridad/README.md`.
+- Las fuentes son propias (`@fontsource/inter`, `@fontsource/space-grotesk`): no dependen de la red.

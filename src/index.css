@@ -1,4 +1,18 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+/* Fuentes propias (sin red): la app de iPhone y la web cargan exactamente las mismas, también sin conexión. */
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-ext-400.css';
+@import '@fontsource/inter/latin-500.css';
+@import '@fontsource/inter/latin-ext-500.css';
+@import '@fontsource/inter/latin-600.css';
+@import '@fontsource/inter/latin-ext-600.css';
+@import '@fontsource/inter/latin-700.css';
+@import '@fontsource/inter/latin-ext-700.css';
+@import '@fontsource/space-grotesk/latin-500.css';
+@import '@fontsource/space-grotesk/latin-ext-500.css';
+@import '@fontsource/space-grotesk/latin-600.css';
+@import '@fontsource/space-grotesk/latin-ext-600.css';
+@import '@fontsource/space-grotesk/latin-700.css';
+@import '@fontsource/space-grotesk/latin-ext-700.css';
 
 /* Biblioteca compartida (owncoding-ui): tokens v2 globales + base + reglas de
    navegación. Vite exige que los @import precedan al resto (spec CSS), así que
@@ -6,6 +20,9 @@
    define más en la app: un rol semántico que necesite ajuste va a la
    biblioteca (docs/ALIMENTAR.md). */
 @import 'owncoding-ui/styles.css';
+/* Tokens del panel (dirección «Grafito»): tipo, radios, espacio, elevación,
+   cromo y acento. Van después de la biblioteca para poder usar sus --c-*. */
+@import './styles/tokens.css';
 
 @tailwind base;
 @tailwind components;
@@ -326,10 +343,9 @@ header button::after {
 /* #386: detalles y vistas previas son una ventana centrada, nunca un panel
    lateral. La X de cierre (la del Modal de la biblioteca) es roja y de 44 px;
    usa el par de tokens bad/on-bad para mantener el contraste en claro y oscuro.
-   En celular la ventana ocupa la pantalla con margen seguro. */
-.ventana-detalle { max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
-@media (min-width: 640px) { .ventana-detalle { max-height: min(90dvh, 880px); } }
-@media (max-width: 639px) { .ventana-detalle { height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); max-width: 100%; } }
+   `VentanaDetalle` ya monta el Popup único (shared/Popup): su tamaño y la hoja
+   móvil viven ahí; estas reglas solo cubren los Modal de la biblioteca que
+   queden en otras áreas. */
 .ventana-detalle > div:first-child { position: sticky; top: 0; z-index: 1; background: rgb(var(--c-ink)); }
 /* #461: TODA ventana (el Modal compartido incluido) cierra con la misma X roja grande. */
 .ventana-detalle > div:first-child > button[aria-label="Cerrar"],
@@ -347,8 +363,8 @@ header button::after {
    La WebView ocupa toda la pantalla (viewport-fit=cover, contentInset never),
    así que los elementos fijos respetan el notch, la isla dinámica y la barra
    de inicio con env(safe-area-inset-*). */
+html { -webkit-tap-highlight-color: transparent; }
 html.app-ios {
-  -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   overscroll-behavior-y: none;
 }
@@ -362,6 +378,14 @@ html.app-ios .fixed.inset-0.z-50 {
   padding-top: max(0.75rem, env(safe-area-inset-top));
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+/* Con el teclado abierto (lib/nativo/teclado.js): toda ventana termina arriba
+   del teclado y su panel se achica al espacio que queda, en vez de quedar tapada. */
+html.app-ios.teclado-abierto .fixed.inset-0.z-50 {
+  bottom: var(--teclado-alto, 0px);
+  padding-bottom: 0.5rem;
+}
+html.app-ios.teclado-abierto .fixed.inset-0.z-50 > :is(.popup-panel, [role='dialog'], [role='alertdialog']) { max-height: 100%; }
+html.app-ios.teclado-abierto .popup-pie-espacio { display: none; }
 /* Pantalla de bloqueo del PIN. */
 html.app-ios .fixed.inset-0.z-\[70\] {
   padding-top: max(1rem, env(safe-area-inset-top));
@@ -371,30 +395,32 @@ html.app-ios .fixed.inset-0.z-\[70\] {
 html.app-ios .fixed[class*='z-[60]'] {
   bottom: calc(56px + 1rem + env(safe-area-inset-bottom));
 }
-/* Campos a 16px: iOS no hace zoom automático al enfocar un input. */
-html.app-ios input,
-html.app-ios select,
-html.app-ios textarea {
-  font-size: max(16px, 1em);
+/* Celular (web y app): los textos largos (nombres de producto, proveedores,
+   descripciones) se leen en hasta 2 renglones en vez de cortarse con «…» en
+   media palabra. Quedan de un renglón los botones, pestañas, pastillas y
+   celdas de tabla, donde el corte es parte del diseño. */
+@media (max-width: 767px) {
+  :is(p, span, a, strong, h1, h2, h3, h4, h5, h6, dt, dd, div, label).truncate:not(button *, [role='tab'] *, [class*='rounded-full'], [class*='rounded-full'] *, td *, th *, .truncar-siempre) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
 }
 
-/* Ingreso en UNA pantalla (iPhone SE 375x667 hasta Pro Max): logo chico, campos
-   y botones de 44-48 px, etiquetas solo para lectores (el placeholder dice qué
-   va), sin pie ni encabezado largo. El contenedor igual puede desplazarse para
-   que el teclado nunca tape el campo enfocado. */
-html.app-ios .auth-ios .auth-shell-grid { align-items: start; padding-top: 0.5rem; padding-bottom: 0.5rem; }
-html.app-ios .auth-ios .login-panel { padding: 1rem; border-radius: 1.5rem; box-shadow: none; }
-html.app-ios .auth-ios .auth-form > * + * { margin-top: 0.5rem; }
-html.app-ios .auth-ios .auth-form button[class*='h-14'],
-html.app-ios .auth-ios .auth-form > .h-14 { height: 3rem; border-radius: 0.875rem; }
-html.app-ios .auth-ios .auth-form #mail,
-html.app-ios .auth-ios .auth-form #pass { height: 2.75rem; }
-html.app-ios .auth-ios .auth-form label[for='mail'],
-html.app-ios .auth-ios .auth-form label[for='pass'] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-html.app-ios .auth-ios .auth-form > .py-1 { padding-block: 0; }
-/* El PIN valida automáticamente. El login por correo conserva el botón y
-   su progreso mientras espera, igual que la web. */
-html.app-ios .auth-ios .auth-form[data-etapa='vendedor'] > button[type='submit'] { display: none; }
+/* Selectores segmentados (SegmentedField de owncoding-ui): si las opciones no
+   entran en un renglón pasan al siguiente en vez de cortarse en «To…», «Pa…». */
+:is([data-oc-segmentado], [role='group'].flex-wrap.rounded-xl.bg-ink-800) > button.flex-1 { flex: 1 0 auto; }
+
+/* Campos a 16px en pantallas angostas (web móvil y app): iOS no hace zoom
+   automático al enfocar un input. Misma regla en ambas plataformas. */
+@media (max-width: 767px) {
+  html:root input, html:root select, html:root textarea { font-size: max(16px, 1em); }
+}
+
+/* El ingreso usa las mismas medidas que la web (paridad con la web): solo cambian
+   las zonas seguras de arriba. */
 
 /* ── PIN segmentado (celdas iguales, un punto por dígito) ─────────────── */
 @keyframes pin-seg-pop { 0% { transform: scale(.55); opacity: 0; } 65% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(1); } }
@@ -525,3 +551,124 @@ html.app-ios [data-testid='pantalla-bloqueada'] .lock-eyebrow { display: none; }
   .auth-login .demo-acceso [data-testid="pin-teclado"] { margin-top: 8px; gap: 4px 24px; }
   .auth-login .demo-acceso .pin-tecla { width: 44px; height: 44px; font-size: 1.25rem; }
 }
+
+/* PinPad (biblioteca de objetos): teclas redondas grandes estilo iPhone y
+   cuatro puntos. Va al final para ganar a las reglas puntuales de login,
+   bloqueo y demo; `--pin-tecla` se achica con la altura para que la pantalla
+   siga entrando sin scroll. Solo agrega reglas bajo `.pin-pad`. */
+.pin-seg.pin-pad { --pin-tecla: clamp(52px, min(21vw, 9.5dvh), 80px); max-width: 20rem; }
+.pin-seg.pin-pad [data-testid='pin-indicadores'] { width: fit-content; margin-inline: auto; }
+/* Indicador grande: casillas de ~58 px (48 en pantallas bajas) con borde que se llenan al tipear. */
+.pin-seg.pin-pad { --pin-celda: clamp(48px, min(15vw, 7.2dvh), 62px); }
+.pin-seg.pin-pad [data-testid='pin-indicadores'] > div { gap: 12px; }
+.pin-seg.pin-pad .pin-seg-celda { width: var(--pin-celda); height: var(--pin-celda); min-height: 0; aspect-ratio: 1; border-radius: 18px; border-width: 2px; max-height: none; }
+.pin-seg.pin-pad .pin-seg-punto { width: 18px; height: 18px; }
+.pin-seg.pin-pad .pin-seg-check { width: 24px; height: 24px; }
+.pin-seg.pin-pad .pin-seg-celda[data-lleno="true"] { border-color: rgb(var(--c-fono-dark)); background-color: rgb(var(--c-fono) / .14); }
+.pin-seg.pin-pad input { min-height: 44px; top: -16px; cursor: default; }
+.pin-seg.pin-pad[data-teclado-tactil='true'] [data-testid='pin-teclado'] { width: 100%; grid-template-columns: repeat(3, var(--pin-tecla)); justify-content: space-between; gap: clamp(8px, 1.6dvh, 16px) 0; margin-top: 20px; }
+.pin-seg.pin-pad[data-teclado-tactil='true'] .pin-tecla { width: var(--pin-tecla); height: var(--pin-tecla); border: 0; background: rgb(var(--c-ink-700)); font-size: clamp(1.5rem, calc(var(--pin-tecla) * .42), 2rem); }
+.pin-seg.pin-pad[data-teclado-tactil='true'] .pin-tecla:hover { background: rgb(var(--c-ink-600)); }
+.pin-seg.pin-pad[data-teclado-tactil='true'] .pin-tecla:active:not(:disabled) { background: rgb(var(--c-ink-500)); }
+.pin-seg.pin-pad[data-teclado-tactil='true'] .pin-tecla svg { width: calc(var(--pin-tecla) * .36); height: calc(var(--pin-tecla) * .36); }
+@media (max-height: 700px) {
+  .pin-seg.pin-pad { --pin-tecla: clamp(44px, min(21vw, 8.4dvh), 80px); }
+  .pin-seg.pin-pad[data-teclado-tactil='true'] [data-testid='pin-teclado'] { margin-top: 12px; gap: clamp(6px, 1.2dvh, 16px) 0; }
+}
+@media (max-width: 767px) and (max-height: 700px) {
+  .auth-login-pin:has(details[open]) .pin-seg.pin-pad { --pin-tecla: 44px; margin-block: 6px; }
+  .auth-login-pin:has(details[open]) .pin-seg.pin-pad[data-teclado-tactil='true'] [data-testid='pin-teclado'] { margin-top: 8px; gap: 4px 0; }
+}
+/* Demo: los perfiles comparten pantalla con el teclado, así que sus teclas son
+   algo menores que en bloqueo/login pero siguen siendo grandes (76-80 px). */
+@media (max-width: 767px) {
+  .auth-login .demo-acceso .pin-seg.pin-pad { --pin-tecla: clamp(48px, min(20vw, 9dvh), 80px); margin-top: 4px; }
+  .auth-login .demo-acceso .pin-seg.pin-pad[data-teclado-tactil='true'] [data-testid='pin-teclado'] { margin-top: 12px; gap: clamp(6px, 1.2dvh, 12px) 0; }
+}
+
+/* ── PIN grande: aire repartido, animaciones y estados (pedido «pin-grande») ── */
+@keyframes pin-celda-pop { 0% { transform: scale(.88); } 55% { transform: scale(1.1); } 100% { transform: scale(1); } }
+@keyframes pin-celda-valida { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-4px); opacity: .6; } }
+@keyframes pin-celda-limpia { 0% { background-color: rgb(var(--c-bad) / .22); } 100% { background-color: rgb(var(--c-bad) / 0); } }
+@keyframes pin-celda-exito { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+.pin-seg-celda { transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.pin-seg[data-validando="true"] .pin-seg-celda { border-color: rgb(var(--c-fono-dark)); background-color: rgb(var(--c-fono) / .22); }
+.pin-seg .pin-tecla { transition: transform .12s ease, filter .12s ease, background-color .12s ease; }
+@media (prefers-reduced-motion: no-preference) {
+  .pin-seg-celda[data-lleno="true"] { animation: pin-celda-pop .24s cubic-bezier(.2,.8,.3,1) both; }
+  .pin-seg[data-validando="true"] .pin-seg-celda { animation: pin-celda-valida .9s ease-in-out infinite; animation-delay: calc(var(--i, 0) * .12s); }
+  .pin-seg[data-invalido="true"] .pin-seg-celda { animation: pin-celda-limpia .6s ease-out both; }
+  .pin-seg[data-exito="true"] .pin-seg-celda { animation: pin-celda-exito .4s ease-out both; animation-delay: calc(var(--i, 0) * .06s); }
+  .pin-seg .pin-tecla:active:not(:disabled) { transform: scale(.9); filter: brightness(1.15); }
+}
+@media (prefers-reduced-motion: reduce) { .pin-seg-celda, .pin-seg .pin-tecla { animation: none !important; transition: background-color .15s ease, border-color .15s ease; } }
+
+/* Bloqueo en móvil: el bloque tienda + persona + PIN sube y el teclado se
+   reparte el alto restante (sin hueco muerto arriba); en pantallas bajas sigue
+   entrando sin scroll. */
+@media (max-width: 767px) {
+  .lock-identidad { padding-top: clamp(4px, 4dvh, 40px); }
+  .lock-acceso { margin-top: 0; flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-evenly; padding-top: clamp(8px, 2dvh, 20px); }
+  .lock-acceso > .pin-seg { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-evenly; width: 100%; }
+  .lock-acceso > .pin-seg [data-testid='pin-teclado'] { margin-top: 0; }
+  .lock-avatar { width: 40px; height: 40px; font-size: 15px; }
+}
+@media (max-width: 767px) and (min-height: 760px) {
+  .lock-acceso .pin-seg.pin-pad { --pin-tecla: clamp(60px, min(21vw, 10.2dvh), 86px); }
+}
+@media (max-width: 767px) and (max-height: 700px) {
+  .lock-avatar { width: 28px; height: 28px; font-size: 12px; }
+}
+@media (max-width: 767px) {
+  .lock-avatar.lock-avatar-hola { width: 56px; height: 56px; font-size: 20px; }
+}
+/* Pantallas muy bajas (SE antiguo, teclado abierto): casillas compactas para no scrollear. */
+@media (max-height: 600px) {
+  .pin-seg.pin-pad { --pin-celda: 24px; }
+  .pin-seg.pin-pad .pin-seg-celda { border-radius: 10px; }
+  .pin-seg.pin-pad .pin-seg-punto { width: 12px; height: 12px; }
+  .lock-ultimo, [data-testid="lock-ultimo"] { display: none; }
+}
+@media (max-width: 767px) and (max-height: 700px) {
+  .auth-login-pin:has(details[open]) .pin-seg.pin-pad { --pin-celda: 16px; }
+  .auth-login-pin:has(details[open]) .pin-seg.pin-pad .pin-seg-celda { border-radius: 6px; }
+  .auth-login-pin:has(details[open]) .pin-seg.pin-pad .pin-seg-punto { width: 8px; height: 8px; }
+}
+
+/* Ingreso con PIN en el celular: ocupa la pantalla entera con teclas grandes y
+   entra animado. El PIN no usa el teclado de iOS, así que la altura reducida que
+   dejó el campo de empresa con el teclado abierto no se hereda (pantalla a medias). */
+@media (max-width: 767px) {
+  .auth-login.auth-login-pin[data-teclado-visible='true'] { height: 100dvh; }
+}
+/* Con alto de sobra (iPhone actuales) el PIN usa teclas y nombre grandes; en
+   pantallas bajas conserva las medidas que entran sin scroll. */
+@media (max-width: 767px) and (min-height: 700px) {
+  .auth-login-pin:not(:has(details[open])) .auth-form[data-etapa='vendedor'] .pin-seg.pin-pad { --pin-tecla: clamp(56px, min(25vw, 11dvh), 104px); max-width: 24rem; margin-inline: auto; }
+  .auth-login-pin:not(:has(details[open])) .auth-form[data-etapa='vendedor'] .pin-seg.pin-pad[data-teclado-tactil='true'] [data-testid='pin-teclado'] { margin-top: clamp(12px, 3.5dvh, 44px); gap: clamp(6px, 2dvh, 22px) 0; }
+  .auth-login-pin:not(:has(details[open])) .auth-form[data-etapa='vendedor'] .pin-seg.pin-pad[data-teclado-tactil='true'] .pin-tecla { font-size: clamp(1.75rem, calc(var(--pin-tecla) * .4), 2.5rem); }
+  .auth-login-pin .auth-shell-grid { align-items: stretch; }
+  .auth-login-pin .login-panel { display: flex; flex-direction: column; }
+  .auth-login-pin .auth-form[data-etapa='vendedor'] { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-evenly; }
+  .auth-login-pin .login-pin-tienda { font-size: clamp(1.5rem, 7vw, 2rem); }
+  .auth-login-pin .auth-form[data-etapa='vendedor'] label[for='seller-pin'] { display: block; text-align: center; }
+  .auth-login-pin .pin-seg-discreto [data-testid='pin-indicadores'] > div { gap: 26px; }
+  .auth-login-pin .pin-seg-discreto .pin-seg-celda { width: 24px; height: 24px; border-width: 2px; }
+  .auth-login-pin .pin-seg-discreto .pin-seg-punto { width: 16px; height: 16px; }
+  .auth-login-pin .pin-seg-discreto .pin-seg-check { width: 16px; height: 16px; }
+}
+@keyframes login-pin-entra { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes login-pin-tecla { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
+@media (max-width: 767px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+  .auth-login-pin .login-panel > * { animation: login-pin-entra .45s cubic-bezier(.2,.8,.3,1) both; }
+  .auth-login-pin .login-panel > :nth-child(2) { animation-delay: .06s; }
+  .auth-login-pin .login-panel > :nth-child(3) { animation-delay: .12s; }
+  .auth-login-pin [data-testid='pin-teclado'] > * { animation: login-pin-tecla .35s cubic-bezier(.2,.8,.3,1) both; }
+  .auth-login-pin [data-testid='pin-teclado'] > :nth-child(3n+1) { animation-delay: .15s; }
+  .auth-login-pin [data-testid='pin-teclado'] > :nth-child(3n+2) { animation-delay: .2s; }
+  .auth-login-pin [data-testid='pin-teclado'] > :nth-child(3n) { animation-delay: .25s; }
+}
+
+/* Foco y desplazamiento (src/lib/enfoque.js): con el teclado abierto la página
+   gana recorrido inferior (80 dvh) para subir un campo del pie a la mitad superior. */
+html.teclado-abierto body { padding-bottom: max(var(--teclado-alto, 0px), 80dvh); }

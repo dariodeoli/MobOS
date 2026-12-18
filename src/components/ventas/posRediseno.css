@@ -1,0 +1,173 @@
+/* Rediseño del POS de ventas (docs/pos-rediseno/PROPUESTA.md): el cobro.
+   «Falta cobrar» como número grande, pagos y pie del cobro, acción principal
+   en verde de marca y la venta registrada. No toca montos, payload ni reglas
+   de negocio. El espacio de trabajo (catálogo | ticket) vive en posVender.css. */
+
+/* ───────────── Cobro: «Falta cobrar» ───────────── */
+.pos-falta-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 14px 14px 16px;
+  text-align: center;
+  border: 1px solid rgb(var(--c-ink-600));
+  border-radius: 16px;
+  background: rgb(var(--c-ink));
+}
+.pos-falta-etiqueta {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(var(--c-mute));
+}
+.pos-falta-numero {
+  font-size: clamp(34px, 4.5vw, 52px);
+  font-weight: 700;
+  line-height: 1.1;
+  color: rgb(var(--c-fore));
+}
+/* Efectivo con vuelto: el vuelto se lee desde lejos, igual que lo que falta. */
+.pos-vuelto-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 6px 16px;
+  border-radius: 12px;
+  background: rgb(var(--c-ok) / 0.12);
+  color: rgb(var(--c-ok));
+}
+.pos-vuelto-hero span { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.pos-vuelto-hero strong { font-size: clamp(24px, 3vw, 34px); font-weight: 700; line-height: 1.1; }
+.pos-falta-hero[data-completo='si'] .pos-falta-numero { color: rgb(var(--c-ok)); }
+.pos-falta-detalle { font-size: 13px; color: rgb(var(--c-mute)); }
+.pos-f2 [data-testid='pos-cobro'] {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  gap: 12px;
+}
+.pos-f2 [data-testid='pos-cobro-header'] { border-bottom: 0; padding: 0 2px; }
+.pos-f2 [data-testid='pos-bloque-pagos'] {
+  border-color: rgb(var(--c-ink-600));
+  background: rgb(var(--c-ink));
+  border-radius: 16px;
+  padding: 12px;
+}
+.pos-f2 [data-testid='pos-pie-cobro'] {
+  border: 1px solid rgb(var(--c-ink-600));
+  border-radius: 16px;
+  background: rgb(var(--c-ink));
+  margin: 0;
+  padding: 10px 12px;
+}
+.pos-f2 [data-testid='pos-pie-cobro'] button[type='submit'] {
+  min-height: 56px;
+  border-radius: 14px;
+  font-size: 17px;
+}
+
+/* Bloques del cobro con superficie neutra: solo el verde marca la acción. */
+.shell-nav-v2 .pos-f2 [data-testid='pos-cobro'] {
+  --bloque: var(--c-ink-600);
+  border-top: 1px solid rgb(var(--c-ink-600));
+  border-radius: 16px;
+}
+.shell-nav-v2 .pos-f2 [data-testid='pos-cobro'] > [data-bloque-cab] {
+  margin: 0 0 8px;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+/* Pie del cobro: resumen arriba y acción principal a todo el ancho. */
+.pos-f2 [data-testid='pos-pie-cobro'] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.pos-f2 [data-testid='pos-pie-cobro'] > div:last-child {
+  flex-basis: auto;
+  width: 100%;
+}
+.pos-f2 [data-testid='pos-pie-cobro'] > div:last-child > button { width: 100%; }
+
+/* ───────────── Acción principal en verde de marca ─────────────
+   El shell pinta los botones primarios en neutro; en el cobro la acción que
+   confirma usa el verde de marca. Las hojas del celular viven en un portal,
+   por eso van por data-testid y no por .pos-f2. («Cobrar» del ticket va en
+   grafito: posVender.css.) */
+.shell-nav-v2 .pos-f2 [data-testid='pos-pie-cobro'] button[type='submit'],
+button[data-testid='carrito-cobrar'],
+button[data-testid='cobro-confirmar-venta'],
+button[data-testid='recibido-exacto'],
+button[data-testid='teclado-aceptar'],
+button[data-testid='cuenta-marcar-pagado'],
+button[data-testid='parcial-confirmar'],
+button[data-testid='exito-listo'],
+.pos-barra-carrito-cta {
+  background: rgb(var(--c-fono)) !important;
+  color: rgb(var(--c-onbrand)) !important;
+  border-color: transparent !important;
+}
+button[data-testid='carrito-cobrar'],
+button[data-testid='cobro-confirmar-venta'],
+button[data-testid='exito-listo'] {
+  border-radius: 16px;
+  min-height: 56px;
+  font-family: inherit;
+}
+button[data-testid='carrito-cobrar']:disabled,
+button[data-testid='cobro-confirmar-venta']:disabled,
+.shell-nav-v2 .pos-f2 [data-testid='pos-pie-cobro'] button[type='submit']:disabled {
+  opacity: 0.45;
+}
+
+/* Barra flotante «N ítems · Ver venta · Gs.» del celular (colores en posVender.css). */
+[data-testid='pos-barra-carrito-abrir'] {
+  min-height: 60px;
+}
+[data-testid='pos-barra-carrito-abrir'] * { color: inherit; }
+
+/* Cobro del celular: medios como tarjetas y «Falta cobrar» con su barra. */
+.pos-medios > button {
+  border-radius: 16px;
+  background: rgb(var(--c-ink));
+  min-height: 60px;
+}
+.pos-medios > button:hover:not(:disabled),
+.pos-medios > button:focus-visible {
+  border-color: rgb(var(--c-fono));
+  background: rgb(var(--c-fono) / 0.08);
+}
+[data-testid='cobro-movil'] [data-testid='cobro-total-grande'] { color: rgb(var(--c-fore)); }
+
+/* Éxito: vuelto grande para entregar, acciones del recibo lado a lado. */
+.pos-exito-vuelto {
+  font-size: 22px;
+  box-shadow: 0 0 0 4px rgb(var(--c-ok) / 0.18);
+}
+.pos-exito-acciones > a,
+.pos-exito-acciones > button {
+  justify-content: center;
+}
+/* Escritorio: la venta registrada es una tarjeta clara con sus acciones al lado. */
+.pos-exito-escritorio {
+  border-radius: 16px;
+  padding: 14px 16px;
+  font-size: 14px;
+  background: rgb(var(--c-fono) / 0.1);
+  border: 1px solid rgb(var(--c-fono) / 0.4);
+}
+.pos-exito-escritorio > span b { font-size: 17px; }
+.pos-exito-escritorio button,
+.pos-exito-escritorio a { min-height: 44px; border-radius: 12px; }
+
+/* «Cobrar» del catálogo repite la acción del ticket (escritorio) o de la
+   barra flotante (celular). */
+.pos-f2 [data-testid='pos-bloque-productos'] button[title='Ir al cobro'] { display: none; }

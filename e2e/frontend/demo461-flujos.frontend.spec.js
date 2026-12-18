@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { openShellDestination, selectFinanceSection, selectAnalysisSection } from '../helpers/shell-navigation.js'
+import { entrarDemoComo } from '../helpers/demo.js'
 const gs = n => new Intl.NumberFormat('es-PY').format(n)
 async function enter(page, role = 'Dueño') {
   const api = []
@@ -14,7 +15,7 @@ async function enter(page, role = 'Dueño') {
   })
   await page.addInitScript(() => { sessionStorage.setItem('mobos:demo-guia-vista', '1'); localStorage.setItem('mobos:aviso-metricas', '1') })
   await page.goto('/demo')
-  await page.getByRole('button', { name: `Entrar como ${role}`, exact: true }).click()
+  await entrarDemoComo(page, role)
   await expect(page.getByTestId('shell')).toBeVisible()
   await openShellDestination(page, 'Inicio')
   await expect.poll(() => page.evaluate(async () => (await import('/src/lib/storage.js')).listVentas().length)).toBeGreaterThan(15)
@@ -37,6 +38,9 @@ async function cart(page, items, pagos = []) {
     guardarCarrito(c.empresaId, c.sucursalId, c.userId, { items, customer, pagos })
   }, { items, pagos })
   await openShellDestination(page, 'Nueva venta')
+  // Desktop keeps the payment step collapsed until the seller explicitly
+  // enters checkout; use the same action as a real POS operator.
+  await page.getByRole('button', { name: /^Cobrar(?:\s|$)/ }).first().click()
   await expect(page.getByTestId('pos-cobro')).toBeVisible()
 }
 async function finish(page) {
@@ -61,29 +65,43 @@ async function reportValues(page) {
   return { sold: await parse('Total del período'), collected: await parse('Cobrado') }
 }
 const line = { key: 'qa-funda', productoId: 'demo-funda-magsafe-transparente', nombre: 'Funda MagSafe Transparente', quantity: 1, precio: 180000 }
+// El ticket demo cobra el precio que resuelve la lista de precios (el mismo del
+// mosaico del catálogo): el oráculo parte de ese precio unitario, no del base.
+async function precioLista(page, productId) {
+  return page.evaluate(async productId => {
+    const { getProductos } = await import('/src/lib/storage.js')
+    const { pricingDemo } = await import('/src/lib/demo/precios.js')
+    const productos = getProductos()
+    const resuelto = pricingDemo({ productId, quantity: '1' }, productos)
+    return Number(resuelto?.unitPricePyg || productos.find(row => row.id === productId)?.precioVenta)
+  }, productId)
+}
 const pay = (accountId, n) => ({ medioPago: 'x', cuenta: 'x', accountId, originalAmount: String(n), exchangeRatePyg: '', monto: String(n) })
 
 test('461-1 dos artículos, dos medios parciales, saldo, CRM, caja y reportes con oráculo fijo', async ({ page }) => {
   const clean = await enter(page)
   const reportBefore = await reportValues(page)
   const cashBefore = await cashValue(page)
-  await cart(page, [{ ...line }, { key: 'qa-telefono', productoId: 'demo-iphone-15-128-azul', nombre: 'iPhone 15 128GB Azul', quantity: 1, precio: 4850000, requiereSerie: true }], [pay('demo-cash-pyg', 300000), pay('demo-transfer-itau', 700000)])
-  // Oráculo externo al producto: 180000 + 4850000 = 5030000;
-  // 300000 + 700000 = 1000000, restante4030000; efectivo final4330000.
-  await expect(page.getByTestId('carrito-total')).toContainText('5.030.000')
+  const funda = await precioLista(page, line.productoId)
+  const telefono = await precioLista(page, 'demo-iphone-15-128-azul')
+  await cart(page, [{ ...line, precio: funda }, { key: 'qa-telefono', productoId: 'demo-iphone-15-128-azul', nombre: 'iPhone 15 128GB Azul', quantity: 1, precio: telefono, requiereSerie: true }], [pay('demo-cash-pyg', 300000), pay('demo-transfer-itau', 700000)])
+  // Oráculo: total = funda + teléfono (precios de lista); pagos 300000 + 700000
+  // = 1000000; el saldo se cobra en efectivo (caja suma 300000 + saldo).
+  const total = funda + telefono, restante = total - 1000000
+  await expect(page.getByTestId('carrito-total')).toContainText(gs(total))
   await finish(page)
   const summary = page.getByTestId('pedido-totales-f3')
-  for (const n of [5030000, 1000000, 4030000]) await expect(summary).toContainText(gs(n))
+  for (const n of [total, 1000000, restante]) await expect(summary).toContainText(gs(n))
   const sale = await page.evaluate(async () => (await import('/src/lib/storage.js')).listVentas().find(row => row.items?.some(item => item.description === 'Funda MagSafe Transparente') && row.items?.some(item => item.description === 'iPhone 15 128GB Azul')))
   expect(sale.pagos.map(row => Number(row.monto)).sort((a, b) => a-b)).toEqual([300000, 700000])
-  await page.getByRole('button', { name: /^Cobrar saldo/ }).click()
+  await page.getByTestId('pedido-cobrar').click()
   const modal = page.getByRole('dialog').filter({ hasText: /^Pagos ·/ })
   await modal.getByLabel('Cuenta de destino').selectOption('demo-cash-pyg')
-  await modal.getByLabel('Monto del pago').fill('4030000')
+  await modal.getByLabel('Monto del pago').fill(String(restante))
   await modal.getByRole('button', { name: 'Registrar pago' }).click()
   await expect(modal.getByTestId('pago-aviso')).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: /^Cobrar saldo/ })).toHaveCount(0)
+  await expect(page.getByTestId('pedido-cobrar')).toHaveCount(0)
   const ledger = await page.evaluate(async id => {
     const sale = (await import('/src/lib/storage.js')).listVentas().find(row => row.id === id)
     const customer = (await import('/src/lib/demoClientes.js')).buscarClienteDemo(sale.clienteId)
@@ -91,14 +109,14 @@ test('461-1 dos artículos, dos medios parciales, saldo, CRM, caja y reportes co
     return { rows: (await import('/src/lib/storage.js')).listVentas().filter(row => row.orderNumber === sale.orderNumber).length, price: sale.precio, payments: sale.pagos.map(row => ({ amount: Number(row.monto), method: row.medioPago, accountId: row.accountId })), crm, sale }
   }, sale.id)
   expect(ledger.rows).toBe(1)
-  expect(ledger.payments.reduce((sum, row) => sum + row.amount, 0)).toBe(5030000)
+  expect(ledger.payments.reduce((sum, row) => sum + row.amount, 0)).toBe(total)
   expect(ledger.crm.pendingPyg).toBe(0)
-  expect(ledger.crm.collectedPyg).toBe(5030000)
+  expect(ledger.crm.collectedPyg).toBe(total)
   const cashAfter = await cashValue(page)
-  expect(cashAfter-cashBefore).toBe(4330000)
+  expect(cashAfter-cashBefore).toBe(300000 + restante)
   const reportAfter = await reportValues(page)
-  expect(reportAfter.sold-reportBefore.sold).toBe(5030000)
-  expect(reportAfter.collected-reportBefore.collected).toBe(5030000)
+  expect(reportAfter.sold-reportBefore.sold).toBe(total)
+  expect(reportAfter.collected-reportBefore.collected).toBe(total)
   console.log('QA461-1', JSON.stringify({ cashBefore, cashAfter, delta: cashAfter-cashBefore, payments: ledger.payments, crm: { collectedPyg: ledger.crm.collectedPyg, pendingPyg: ledger.crm.pendingPyg }, reportBefore, reportAfter }))
   clean()
 })
@@ -126,7 +144,8 @@ test('461-2 cotización convierte una vez con número único y total igual a sus
   await expect(page.getByText(result.first.orderNumber, { exact: true }).first()).toBeVisible()
   await page.getByText(result.first.orderNumber, { exact: true }).first().click()
   await expect(page.getByTestId('pedido-totales-f3')).toContainText(gs(oracle))
-  await expect(page.getByRole('button', { name: /^Cobrar saldo/ })).toContainText(gs(oracle))
+  await expect(page.getByTestId('pedido-cobrar')).toBeVisible()
+  await expect(page.getByTestId('pedido-totales-f3')).toContainText('Saldo')
   const crm = await page.evaluate(async ({ customerId, number }) => (await import('/src/lib/demoClientes.js')).buscarClienteDemo(customerId).demoProfile.orders.find(row => row.orderNumber === number), { customerId: result.quote.customerId, number: result.first.orderNumber })
   expect(crm.totalPyg).toBe(oracle)
   expect(crm.pendingPyg).toBe(oracle)
@@ -136,23 +155,27 @@ test('461-2 cotización convierte una vez con número único y total igual a sus
 
 test('461-3 residuo USD se completa en Gs y pedido sin saldo fantasma', async ({ page }) => {
   const clean = await enter(page)
-  await cart(page, [{ ...line }])
+  const total = await precioLista(page, line.productoId)
+  // USD que deja un residuo chico en Gs: centavos enteros a 7300 Gs/USD.
+  const centavos = Math.floor(total * 100 / 7300), enGs = centavos * 73, residuo = total - enGs
+  expect(residuo, 'el caso necesita un residuo en Gs').toBeGreaterThan(0)
+  await cart(page, [{ ...line, precio: total }])
   await page.getByTestId('pos-cobro').getByRole('button', { name: '+ Agregar pago', exact: true }).click()
   const row = page.getByTestId('pago-fila-0')
   await row.getByLabel('Cuenta de cobro').click()
   await page.getByRole('listbox', { name: 'Cuentas de cobro' }).getByRole('option', { name: /Caja.*Dólares/ }).first().click()
-  await row.getByLabel('Monto original').fill('24,65')
+  await row.getByLabel('Monto original').fill(`${Math.floor(centavos / 100)},${String(centavos % 100).padStart(2, '0')}`)
   await row.getByLabel(/^Cotización manual USD/).fill('7300')
-  // 2465centavos×7300/100 =179945Gs. Resto55, sin usar helper de producto.
-  await expect(page.getByTestId('cobro-pendiente')).toContainText('55')
+  // centavos×7300/100 = enGs; el resto (residuo) se completa en Gs.
+  await expect(page.getByTestId('cobro-pendiente')).toContainText(gs(residuo))
   await page.getByTestId('cobro-completar-gs').click()
   await expect(page.getByTestId('cobro-pendiente')).toContainText('Gs 0')
   await finish(page)
-  await expect(page.getByRole('button', { name: /^Cobrar saldo/ })).toHaveCount(0)
+  await expect(page.getByTestId('pedido-cobrar')).toHaveCount(0)
   const payment = await page.evaluate(async () => (await import('/src/lib/storage.js')).listVentas()[0])
-  expect(payment.totalPyg).toBe(180000)
+  expect(payment.totalPyg).toBe(total)
   expect(payment.totalPendiente).toBe(0)
-  expect(payment.pagos.map(row => Number(row.monto))).toEqual([179945, 55])
+  expect(payment.pagos.map(row => Number(row.monto))).toEqual([enGs, residuo])
   console.log('QA461-3', JSON.stringify({ total: payment.totalPyg, pending: payment.totalPendiente, payments: payment.pagos.map(row => ({ amount: row.monto, currency: row.currency, original: row.originalAmount })) }))
   clean()
 })
@@ -181,6 +204,29 @@ test('461-4 recepción rechaza999 y confirmar manifiesto suma exactamente unidad
   clean()
 })
 
+
+// Oráculo independiente: suma pagos recibidos (sin crédito de tienda) por etiqueta
+// de cuenta para un día de Paraguay, directo de listVentas(); la demo se enriquece
+// (ventas de cobertura en todos los medios), por eso no hay montos fijos.
+// Medios que entran al cierre de día; crédito de tienda (SALDO A FAVOR) y QR no son dinero recibido ahí.
+const RECIBIDO_MEDIOS = ['DINERO', 'DINERO USD', 'POS UENO', 'TARJETA', 'UENO BANK', 'TRANSFERENCIA', 'PIX', 'USDT - CRIPTO', 'CANJE']
+async function ledgerDelDia(page, day) {
+  return page.evaluate(async ([day, medios]) => {
+    const sales = (await import('/src/lib/storage.js')).listVentas()
+    const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Asuncion', year: 'numeric', month: '2-digit', day: '2-digit' })
+    const amounts = {}
+    const paymentIds = []
+    for (const sale of sales) for (const p of sale.pagos || []) {
+      if (format.format(new Date(p.fecha)) !== day) continue
+      if (!medios.includes(p.medioPago) || p.reversalOfId) continue
+      const label = p.medioPago === 'DINERO' ? 'Efectivo' : p.cuenta
+      amounts[label] = (amounts[label] || 0) + Number(p.amountPyg ?? p.monto)
+      paymentIds.push(p.id)
+    }
+    return { amounts, paymentIds, before: JSON.stringify(sales) }
+  }, [day, RECIBIDO_MEDIOS])
+}
+
 test('451-5 conciliación demo verifica día con declaración propia y nota de diferencia', async ({ page }) => {
   // Este conteo independiente corresponde al seed del15/10, no a cualquier día.
   await page.clock.setFixedTime(new Date('2026-10-15T15:00:00Z'))
@@ -191,23 +237,27 @@ test('451-5 conciliación demo verifica día con declaración propia y nota de d
   const dialog = page.getByRole('dialog', { name: 'Conciliar día por sucursal' })
   await expect(dialog.getByTestId('conciliacion-dia-estado')).toHaveText('Pendiente')
   const inputs = dialog.getByRole('textbox', { name: /^Recibido en Gs:/ })
-  const declared = [9900000, 3050000, 30000, 3250000]
-  expect(await inputs.count()).toBe(4)
+  const ledger = await ledgerDelDia(page, '2026-10-15')
+  const declared = ledger.amounts
+  const labels = Object.keys(declared)
+  expect(labels).toContain('Efectivo')
+  expect(await inputs.count()).toBe(labels.length)
   const before = await page.evaluate(async () => (await import('/src/lib/storage.js')).listVentas().flatMap(row => row.pagos || []).reduce((sum,p) => sum + Number(p.monto || 0),0))
-  // Conteos ficticios explícitos: se declara1Gs menos de efectivo para exigir
+  const field = label => dialog.getByRole('textbox', { name: new RegExp(`^Recibido en Gs: ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\([A-Z]{3}\\)$`) })
+  // Conteos ficticios explícitos: se declara 1 Gs menos de efectivo para exigir
   // diferencia+motivo, luego conteo completo; no es saldo bancario real.
-  for (let i=0;i<declared.length;i++) await inputs.nth(i).fill(String(declared[i]-(i===0?1:0)))
+  for (const label of labels) await field(label).fill(String(declared[label] - (label === 'Efectivo' ? 1 : 0)))
   const verify = dialog.getByRole('button', { name: 'Verificar día', exact: true })
   await expect(verify).toBeDisabled()
   await dialog.getByLabel('Motivo / nota del día', { exact: true }).fill('QA conteo sintético: falta un guaraní')
   await verify.click()
   await expect(dialog.getByTestId('conciliacion-dia-estado')).toHaveText('Con diferencia')
-  await inputs.first().fill(String(declared[0]))
+  await field('Efectivo').fill(String(declared.Efectivo))
   await verify.click()
   await expect(dialog.getByTestId('conciliacion-dia-estado')).toHaveText('Verificado')
   const after = await page.evaluate(async () => (await import('/src/lib/storage.js')).listVentas().flatMap(row => row.pagos || []).reduce((sum,p) => sum + Number(p.monto || 0),0))
   expect(after).toBe(before)
-  console.log('QA451-5', JSON.stringify({ declared, total: 16230000, differenceFirst: -1, stateFinal: 'Verificado', businessPaymentDelta: after-before }))
+  console.log('QA451-5', JSON.stringify({ declared, total: Object.values(declared).reduce((a,b) => a+b,0), differenceFirst: -1, stateFinal: 'Verificado', businessPaymentDelta: after-before }))
   clean()
 })
 
@@ -288,24 +338,11 @@ test.describe('451 conciliación al cambiar el día de Paraguay', () => {
   ]) test(`conteo propio ${instant}`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(instant))
     const clean = await enter(page)
-    const ledger = await page.evaluate(async day => {
-      const sales = (await import('/src/lib/storage.js')).listVentas()
-      const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Asuncion', year: 'numeric', month: '2-digit', day: '2-digit' })
-      const amounts = {}
-      const paymentIds = []
-      for (const sale of sales) for (const p of sale.pagos || []) {
-        if (format.format(new Date(p.fecha)) !== day) continue
-        // Los seed actuales de estos dos días tienen CASH/CARD/TRANSFER y
-        // crédito de tienda (este último se excluye: no es dinero recibido).
-        if (!['DINERO', 'POS UENO', 'TARJETA', 'UENO BANK', 'TRANSFERENCIA'].includes(p.medioPago)) continue
-        const label = p.medioPago === 'DINERO' ? 'Efectivo' : p.cuenta
-        amounts[label] = (amounts[label] || 0) + Number(p.monto)
-        paymentIds.push(p.id)
-      }
-      return { amounts, paymentIds, before: JSON.stringify(sales) }
-    }, day)
-    const declared = { Efectivo: cash, [historicalAccount]: historicalAmount, 'Caja · Guaraníes': 30000, 'Itaú · Cuenta corriente': 3250000 }
-    expect(ledger.amounts).toEqual(declared)
+    const ledger = await ledgerDelDia(page, day)
+    const declared = ledger.amounts
+    // Anclas del seed original: el efectivo y la cuenta histórica del día siguen presentes.
+    expect(declared.Efectivo).toBeGreaterThanOrEqual(cash)
+    expect(declared[historicalAccount]).toBeGreaterThanOrEqual(historicalAmount)
     expect(new Set(ledger.paymentIds).size).toBe(ledger.paymentIds.length)
     await openShellDestination(page, 'Finanzas')
     await selectFinanceSection(page, 'Conciliación')
@@ -314,7 +351,7 @@ test.describe('451 conciliación al cambiar el día de Paraguay', () => {
     await expect(dialog.getByLabel('Día de Paraguay', { exact: true })).toHaveValue(day)
     const inputs = dialog.getByRole('textbox', { name: /^Recibido en Gs:/ })
     await expect(inputs).toHaveCount(Object.keys(declared).length)
-    for (const [label, amount] of Object.entries(declared)) await dialog.getByRole('textbox', { name: `Recibido en Gs: ${label} (PYG)`, exact: true }).fill(String(amount))
+    for (const [label, amount] of Object.entries(declared)) await dialog.getByRole('textbox', { name: new RegExp(`^Recibido en Gs: ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\([A-Z]{3}\\)$`) }).fill(String(amount))
     await dialog.getByRole('button', { name: 'Verificar día', exact: true }).click()
     await expect(dialog.getByTestId('conciliacion-dia-estado')).toHaveText('Verificado')
     expect(await page.evaluate(async () => JSON.stringify((await import('/src/lib/storage.js')).listVentas()))).toBe(ledger.before)

@@ -1,3 +1,4 @@
+import { esperarAnimaciones } from './helpers/animaciones.js'
 import { shellCatalog, shellPrimary } from './helpers/shell-navigation.js'
 import { clickRowAction } from './helpers/row-actions.js'
 // QA #325 — Responsive móvil y roles secundarios (auditoría demo v1.0.209).
@@ -15,6 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SEED } from './helpers/seed-data.js'
 import { crearIntegranteConPinLibre } from './helpers/integrantes.mjs'
+import { abrirVistaPreviaComprobante } from './helpers/pedido-imprimir.js'
 
 const API = `http://localhost:${process.env.MOBOS_E2E_API_PORT || '3001'}`
 const SHOTS = process.env.MOBOS_CAPTURAS || join('docs', 'qa', '325-roles-responsive')
@@ -56,6 +58,7 @@ async function tema(page, valor) {
 // visibles que se salen del viewport (fuera de contenedores con scroll propio)
 // y targets con área efectiva < 44 px.
 async function medir(page) {
+  await esperarAnimaciones(page)
   return page.evaluate(() => {
     const vw = window.innerWidth
     const visible = (el) => el.offsetParent !== null && el.getClientRects().length > 0 && !el.closest('[aria-hidden="true"]')
@@ -109,7 +112,8 @@ async function medir(page) {
       const rect = el.getBoundingClientRect()
       if (rect.width === 0 || rect.height === 0) continue
       const area = areaTactil(el)
-      if (area.alto < 44 || area.ancho < 44) {
+      // Medio píxel de tolerancia por redondeo subpíxel (zoom/transform): 43,9 se dibuja como 44.
+      if (area.alto < 43.5 || area.ancho < 43.5) {
         chicos.push({
           que: el.tagName.toLowerCase(),
           texto: (el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim().replace(/\s+/g, ' ').slice(0, 34),
@@ -217,8 +221,10 @@ test('roles: cada uno entra por su puerta, con su menú y sus límites', async (
       destino: /\/pos$/,
       titulo: 'Vender',
       entradaListo: (p) => p.getByPlaceholder('Buscar producto…'),
-      menu: ['POS', 'Mis pedidos', 'Clientes', 'Productos', 'Precios'],
-      ocultos: ['Inicio', 'Finanzas', 'Configuración', 'Unidades'],
+      // Gerente y caja (verificadores) suman Autorizaciones › Pagos y Finanzas › Verificación.
+      primarias: ['Vender', 'Pedidos', 'Stock', 'Clientes', 'Finanzas'],
+      menu: ['POS', 'Mis pedidos', 'Clientes', 'Productos', 'Precios', 'Autorizaciones', 'Finanzas'],
+      ocultos: ['Inicio', 'Configuración', 'Unidades'],
       paginas: [
         ['/precios', (p) => p.getByRole('heading', { name: 'Listas de precios' }).first()],
         ['/pedidos', (p) => p.getByTestId('pedido-fila').first()],
@@ -268,7 +274,7 @@ test('roles: cada uno entra por su puerta, con su menú y sus límites', async (
       await page.setViewportSize(DESKTOP)
       await expect(await shellPrimary(page)).toBeVisible({ timeout: 20_000 })
       const catalog = await shellCatalog(page)
-      expect(catalog.primary).toEqual(rol.id === 'tecnico' ? ['Taller'] : rol.id === 'delivery' ? ['Entregas'] : ['Vender', 'Ventas', 'Clientes', 'Stock'])
+      expect(catalog.primary).toEqual(rol.primarias || (rol.id === 'tecnico' ? ['Taller'] : rol.id === 'delivery' ? ['Entregas'] : ['Vender', 'Pedidos', 'Stock', 'Clientes']))
       for (const item of rol.menu) {
         expect(catalog.destinations, `${rol.id}: menú ${item}`).toContain(item === 'POS' ? 'Nueva venta' : item)
       }
@@ -337,7 +343,7 @@ test('detalles: cliente, pedido y producto con kardex (claro · móvil · oscuro
     listo: (p) => p.getByTestId('pedido-fila').first(),
     accion: async (p) => {
       await p.getByTestId('pedido-fila').first().click()
-      await expect(p.getByRole('button', { name: /Imprimir comprobante/ }).first()).toBeVisible({ timeout: 20_000 })
+      await expect(p.getByRole('button', { name: /^Imprimir/ }).first()).toBeVisible({ timeout: 20_000 })
     },
   }))
 
@@ -536,7 +542,8 @@ test('impresión y correos (comprobante · cotización · impresoras)', async ({
     listo: (p) => p.getByTestId('pedido-fila').first(),
     accion: async (p) => {
       await p.getByTestId('pedido-fila').first().click()
-      await p.getByRole('button', { name: /Imprimir comprobante/ }).first().click({ timeout: 20_000 })
+      await expect(p.getByRole('button', { name: /^Imprimir/ }).first()).toBeVisible({ timeout: 20_000 })
+      await abrirVistaPreviaComprobante(p)
       await expect(p.getByRole('dialog', { name: 'Comprobante' })).toBeVisible({ timeout: 20_000 })
       await expect(p.getByTitle('Vista previa del comprobante')).toBeVisible()
     },
@@ -574,7 +581,7 @@ test('impresión y correos (comprobante · cotización · impresoras)', async ({
   // Impresoras: puentes, cola y prueba local.
   filas.push(...await evidencia(page, {
     nombre: 'impresion-dispositivos',
-    ruta: '/configuracion/dispositivos',
+    ruta: '/configuracion/impresion',
     listo: (p) => p.getByText('Configurá y probá tus impresoras térmicas').first(),
   }))
 

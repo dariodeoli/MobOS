@@ -1,14 +1,17 @@
+import { nombreDesdeRuc } from './nombreDesdeRuc.js'
 export function customerDisplayName(customer) {
   return customer.identityKind === 'PERSON' && customer.givenNames?.trim() && customer.surnames?.trim()
     ? `${customer.givenNames.trim()} ${customer.surnames.trim()}` : customer.name || ''
 }
 export function acceptedCustomerIdentity(form, result) {
-  return { ...form, nameOfficial: result.nameOfficial ?? result.name, document: result.fullRuc || form.document,
+  const nombre = nombreDesdeRuc(result)
+  return { ...form, nameOfficial: result.nameOfficial ?? result.name, nombreRuc: nombre.nombreCompleto, tipoRuc: nombre.tipo,
+    document: result.fullRuc || form.document,
     identityKind: '', givenNames: '', surnames: '', personConfirmed: false }
 }
 export function customerIdentityPayload(form) {
   const data = {}
-  if (Object.hasOwn(form, 'nameOfficial') && form.nameOfficial !== undefined) {
+  if (Object.hasOwn(form, 'nameOfficial') && form.nameOfficial !== undefined && form.nameOfficial !== null) {
     if (typeof form.nameOfficial !== 'string' || !form.nameOfficial.trim() || form.nameOfficial.length > 2000) throw new Error('El nombre fiscal debe ser texto no vacío de hasta 2000 caracteres.')
     data.nameOfficial = form.nameOfficial
   }

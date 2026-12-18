@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '@/lib/api/client'
+import { resources } from '@/lib/api'
 import { copiarAlPortapapeles } from '@/utils/portapapeles'
 import { useSesion } from '@/lib/sesion'
 import { getVendedores, addVendedor, updateVendedor, deleteVendedor, listVentas, productosById, refrescar } from '@/lib/storage'
 import { totalesVendedor, ventasDelDia, comisionDeVentas, fechaClave, num, gs } from '@/utils/calculos'
-import { Aviso, Badge, Button, Card, ConfirmDialog, EmptyState, FilaDato, FormField, Input, Label, Modal, MoneyInput, PinInput, SaveActions, Select } from '@/components/ui'
+import { Aviso, Badge, Button, Card, EmptyState, FilaDato, FormField, Input, Label, MoneyInput, PinInput, Select } from '@/components/ui'
+import { ConfirmDialog, Modal, SaveActions } from '@/components/shared/popupKit'
 import Avatar from '@/components/shared/Avatar'
 import EmailField from '@/components/shared/EmailField'
 import { ANCHO_CAMPO } from '@/components/shared/anchoCampos'
 import Cronologia from '@/components/shared/Cronologia'
+import { ResumenFuncionario } from '@/components/shared/ResumenHistorial'
 import PanelDerecho from '@/components/shared/PanelDerecho'
 import { ROLE_LABELS, etiquetaRol } from '@/lib/roles'
 import { SUCURSALES_DEMO } from '@/lib/demo/empresa'
@@ -73,6 +76,7 @@ function MetaDiaria({ vendor, onGuardar }) {
 // solo la tarea de esa pestaña.
 export default function Vendedores({ seccion = 'miembros' } = {}) {
   const navigate = useNavigate()
+  const [parametros] = useSearchParams()
   const { esDemo, sesion } = useSesion()
   // Vista previa v2 (#241): las fichas del equipo van como tiles de consola y
   // los importes con el número del lenguaje nuevo. Se apaga con el flag.
@@ -96,7 +100,8 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
   const horarioInicial = useRef('')
   const [historialDe, setHistorialDe] = useState(null)
   const [confirmarRevocar, setConfirmarRevocar] = useState(null)
-  const [modoInvitacion, setModoInvitacion] = useState('correo')
+  // En la demo arranca en «Agregar directamente» (el alta más rápida para probar).
+  const [modoInvitacion, setModoInvitacion] = useState(() => (esDemo ? 'directo' : 'correo'))
   // Permisos por integrante: el rol define el máximo y acá se recorta.
   const [permisosDe, setPermisosDe] = useState(null)
   const [catalogo, setCatalogo] = useState(null)
@@ -114,9 +119,8 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
   const [pinCopiado, setPinCopiado] = useState(false)
 
   const cargarInvitaciones = useCallback(async () => {
-    if (esDemo) return
-    try { setInvitaciones(await api.get('/api/user-invitations')) } catch (cause) { setError(cause?.message || 'No se pudieron cargar las invitaciones.') }
-  }, [esDemo])
+    try { setInvitaciones(await resources.userInvitations.list()) } catch (cause) { setError(cause?.message || 'No se pudieron cargar las invitaciones.') }
+  }, [])
   useEffect(() => { cargarInvitaciones() }, [cargarInvitaciones])
   // Nombre de sucursal para la ficha: la API de usuarios solo trae branchId.
   const [sucursales, setSucursales] = useState([])
@@ -149,8 +153,8 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invitacion.email.trim())) return setError('Ingresá un correo válido.')
     setBusy(true)
     try {
-      const result = await api.post('/api/user-invitations', { ...invitacion, name: invitacion.name.trim(), email: invitacion.email.trim().toLowerCase() })
-      setInvitacion({ name: '', email: '', role: 'VENDEDOR' }); await cargarInvitaciones(); notifySuccess(result.deliveryState === 'sent' ? 'Invitación enviada correctamente.' : 'Invitación guardada. El correo quedó pendiente; volvé a intentar el reenvío en unos minutos.')
+      const result = await resources.userInvitations.create({ ...invitacion, name: invitacion.name.trim(), email: invitacion.email.trim().toLowerCase() })
+      setInvitacion({ name: '', email: '', role: 'VENDEDOR' }); await cargarInvitaciones(); notifySuccess(esDemo ? 'Invitación guardada en la demo: no se envía ningún correo.' : result.deliveryState === 'sent' ? 'Invitación enviada correctamente.' : 'Invitación guardada. El correo quedó pendiente; volvé a intentar el reenvío en unos minutos.')
     } catch (cause) {
       if (cause?.details?.invitation) { setConflicto({ email: invitacion.email.trim().toLowerCase(), invitation: cause.details.invitation }); return }
       setError(cause?.message || 'No se pudo enviar la invitación.')
@@ -289,14 +293,14 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
   }
   async function resend(invite) {
     setBusy(true); setError('')
-    try { const result = await api.post(`/api/user-invitations/${encodeURIComponent(invite.id)}/resend`, {}); setConflicto(null); await cargarInvitaciones(); notifySuccess(result.deliveryState === 'sent' ? 'Invitación reenviada.' : 'El correo sigue pendiente. Podés volver a intentar más tarde.') }
+    try { const result = await resources.userInvitations.resend(invite.id); setConflicto(null); await cargarInvitaciones(); notifySuccess(esDemo ? 'Invitación renovada en la demo: no se envía ningún correo.' : result.deliveryState === 'sent' ? 'Invitación reenviada.' : 'El correo sigue pendiente. Podés volver a intentar más tarde.') }
     catch (cause) { setError(cause?.message || 'No se pudo reenviar la invitación.') }
     finally { setBusy(false) }
   }
   async function revokeInvitation() {
     if (!confirmarRevocar) return
     setBusy(true); setError('')
-    try { await api.post(`/api/user-invitations/${encodeURIComponent(confirmarRevocar.id)}/revoke`, {}); setConfirmarRevocar(null); setConflicto(null); await cargarInvitaciones(); notifySuccess('Invitación revocada.') }
+    try { await resources.userInvitations.revoke(confirmarRevocar.id); setConfirmarRevocar(null); setConflicto(null); await cargarInvitaciones(); notifySuccess('Invitación revocada.') }
     catch (cause) { setError(cause?.message || 'No se pudo revocar la invitación.') }
     finally { setBusy(false) }
   }
@@ -320,6 +324,16 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
   const fechaCortaInv = (valor) => (valor ? new Date(valor).toLocaleDateString('es-PY', { day: '2-digit', month: 'short', year: 'numeric' }) : '—')
   const integrantesDeTab = tabIntegrantes === 'inactivos' ? vendedores.filter(v => !v.activo) : vendedores.filter(v => v.activo)
   const activos = vendedores.filter(v => v.activo)
+  // Llegar desde el pedido (?miembro=<id>): abre la ficha (historial) de quien vendió.
+  const miembroUrl = parametros.get('miembro') || ''
+  const miembroAbierto = useRef('')
+  // Sin dependencias a propósito: `vendedores` se relee en cada render y el ref evita repetir.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!miembroUrl || miembroAbierto.current === miembroUrl) return
+    const integrante = vendedores.find(v => String(v.id) === miembroUrl)
+    if (integrante) { miembroAbierto.current = miembroUrl; setHistorialDe(integrante) }
+  })
   const mesActual = fechaClave().slice(0, 7)
   const hayCambiosHorario = horario ? firmaHorario(horario) !== horarioInicial.current : false
 
@@ -331,13 +345,12 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
         <h2 className="font-bold">Sumar integrante</h2>
         <p className="mt-1 text-sm text-mute">Por correo recibe un enlace seguro y elige su PIN; directo queda con un PIN temporal (4 a 6 dígitos).</p>
       </div>
-      {!esDemo && (
-        <div className="flex gap-1 rounded-xl border border-ink-600 bg-ink-800 p-1">
-          {[['correo', 'Invitar por correo'], ['directo', 'Agregar directamente']].map(([key, label]) => (
-            <button key={key} type="button" aria-pressed={modoInvitacion === key} onClick={() => setModoInvitacion(key)} className={`min-h-11 flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition md:min-h-0 ${modoInvitacion === key ? 'bg-fono/15 text-fono-light' : 'text-mute hover:text-fore'}`}>{label}</button>
-          ))}
-        </div>
-      )}
+      <div className="flex gap-1 rounded-xl border border-ink-600 bg-ink-800 p-1">
+        {[['correo', 'Invitar por correo'], ['directo', 'Agregar directamente']].map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={modoInvitacion === key} onClick={() => setModoInvitacion(key)} className={`min-h-11 flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition md:min-h-0 ${modoInvitacion === key ? 'bg-fono/15 text-fono-light' : 'text-mute hover:text-fore'}`}>{label}</button>
+        ))}
+      </div>
+      {esDemo && modoInvitacion === 'correo' && <p className="text-xs text-mute" data-testid="invitar-demo-nota">En la demo la invitación queda en la lista, pero no se envía ningún correo.</p>}
       {conflicto && (
         <div role="alert" className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-sm">
           <p className="font-semibold">Ya existe una invitación activa para {conflicto.email}.</p>
@@ -351,7 +364,7 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
           </div>
         </div>
       )}
-      {esDemo || modoInvitacion === 'directo' ? (
+      {modoInvitacion === 'directo' ? (
         <form onSubmit={crearDirecto} className="space-y-3">
           <FormField label="Nombre" htmlFor="direct-name">
             <Input id="direct-name" className={ANCHO_CAMPO.nombre} value={directo.name} onChange={event => setDirecto({ ...directo, name: event.target.value })} required />
@@ -521,7 +534,7 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
       </div>}
     </Card>}
 
-    {seccion === 'invitaciones' && !esDemo && <Card>
+    {seccion === 'invitaciones' && <Card>
       <h2 className="font-bold">Invitaciones</h2>
       {invitaciones.length > 0 ? (
         <div className="mt-4 space-y-2">{invitaciones.map(invite => {
@@ -608,7 +621,7 @@ export default function Vendedores({ seccion = 'miembros' } = {}) {
       </form>
     </Modal>
     <Modal open={historialDe !== null} onClose={() => setHistorialDe(null)} title={`Historial de ${historialDe?.nombre || 'funcionario'}`}>
-      {historialDe && <Cronologia endpoint={`/api/users/${historialDe.id}/history`} active={historialDe !== null} vacio="Sin actividad" descripcionVacio="El alta, los cambios de rol, sucursal o PIN, las comisiones y las ventas de este funcionario aparecerán acá." />}
+      {historialDe && <Cronologia endpoint={`/api/users/${historialDe.id}/history`} active={historialDe !== null} paginado resumen={(meta) => <ResumenFuncionario meta={meta} />} vacio="Sin actividad" descripcionVacio="El alta, los cambios de rol, sucursal o PIN, las comisiones y las ventas de este funcionario aparecerán acá." />}
     </Modal>
 
     <Modal open={pinDe !== null} onClose={() => !pinBusy && setPinDe(null)} title={`PIN de ${pinDe?.nombre || 'integrante'}`} size="corto">

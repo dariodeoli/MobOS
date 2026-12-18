@@ -117,10 +117,10 @@ test('demo: la ficha del cliente abre sin sesión y no consulta el API', async (
   const ficha = page.getByRole('dialog')
   await expect(ficha.getByRole('heading', { name: new RegExp(`Cliente: Ficha ${marca}`) })).toBeVisible()
   await expect(ficha.getByText(/Modo demo/)).toBeVisible()
-  // Las acciones de la ficha quedan deshabilitadas en demo.
+  // En demo las acciones de la ficha están habilitadas y se aplican en pantalla.
   await ficha.getByRole('tab', { name: /^Datos/ }).click()
-  await expect(ficha.getByRole('button', { name: 'Guardar notas' })).toBeDisabled()
-  await expect(ficha.getByRole('switch', { name: 'Seguro del cliente activo' })).toBeDisabled()
+  await expect(ficha.getByRole('button', { name: 'Guardar notas' })).toBeEnabled()
+  await expect(ficha.getByRole('switch', { name: 'Seguro del cliente activo' })).toBeEnabled()
   // El menú de WhatsApp usa las plantillas demo (sin ir al API) y recuerda la
   // última elegida como predeterminada (#209).
   const menuWa = () => page.getByRole('dialog', { name: 'Plantillas de WhatsApp' })
@@ -190,7 +190,11 @@ test('demo: ficha con deuda, cronología, seguro, portal y servicio', async ({ p
 
   // Cronología con eventos ficticios.
   await ficha.getByRole('tab', { name: /^Cronología/ }).click()
+  // La cronología tiene filtros por tipo (historiales): con «Todo» solo se ven
+  // los primeros eventos, así que cada tipo se comprueba en su filtro.
+  await ficha.getByTestId('historial-grupo-compras').click()
   await expect(ficha.getByText('Pedido creado').first()).toBeVisible()
+  await ficha.getByTestId('historial-grupo-notas').click()
   await expect(ficha.getByText('Comentario del equipo').first()).toBeVisible()
 
   // Estadísticas calculadas de verdad desde los pedidos demo (#221).
@@ -201,11 +205,11 @@ test('demo: ficha con deuda, cronología, seguro, portal y servicio', async ({ p
   await expect(ficha.getByText('Gasto por mes')).toBeVisible()
   await page.screenshot({ path: '/tmp/qa221-estadisticas-demo.png' })
 
-  // El control del seguro queda activo (12,5%) y deshabilitado en demo.
+  // El control del seguro queda activo (12,5%) y editable en demo.
   await ficha.getByRole('tab', { name: /^Datos/ }).click()
   const interruptorSeguro = ficha.getByRole('switch', { name: 'Seguro del cliente activo' })
   await expect(interruptorSeguro).toBeChecked()
-  await expect(interruptorSeguro).toBeDisabled()
+  await expect(interruptorSeguro).toBeEnabled()
   await expect(ficha.getByLabel('Porcentaje del cliente')).toHaveValue('12,5')
 
   // Comprobante de verificación de IMEI (#203): en demo se simula y se puede
@@ -254,11 +258,13 @@ test('demo: ficha con deuda, cronología, seguro, portal y servicio', async ({ p
 
   // La garantía pendiente pasa al taller: la orden queda vinculada al caso.
   const pendiente = page.locator('[data-testid="servicio-garantia-fila"][data-tipo="GARANTIA"]').filter({ hasText: 'DEMO-W-0002' })
+  const desdeGarantiaAntes = await page.locator('[data-testid="servicio-garantia-fila"][data-tipo="SERVICIO"]').filter({ hasText: 'Desde garantía' }).count()
   await pendiente.getByRole('button', { name: 'Pasar a servicio' }).click()
-  await page.getByRole('dialog', { name: 'Pasar la garantía a servicio' }).getByRole('button', { name: 'Pasar a servicio' }).click()
+  await page.getByRole('alertdialog', { name: 'Pasar la garantía a servicio' }).getByRole('button', { name: 'Pasar a servicio' }).click()
   await expect(page.getByText(/quedó vinculada y el historial se conserva en este navegador/)).toBeVisible()
   await expect(pendiente.getByText('En servicio')).toBeVisible()
-  await expect(page.locator('[data-testid="servicio-garantia-fila"][data-tipo="SERVICIO"]').filter({ hasText: 'OS-#0013' })).toContainText('Desde garantía')
+  // La orden nueva toma el siguiente número del historial demo (no uno fijo).
+  await expect(page.locator('[data-testid="servicio-garantia-fila"][data-tipo="SERVICIO"]').filter({ hasText: 'Desde garantía' })).toHaveCount(desdeGarantiaAntes + 1)
   await page.screenshot({ path: '/tmp/qa224-demo-conversion.png' })
 
   expect(apiReal, `la demo no debe llamar al API real: ${apiReal.join(', ')}`).toEqual([])

@@ -4,6 +4,7 @@
 // - Borrador con enlace público: se abre sin sesión y muestra el carrito.
 // Los hallazgos de dominio se reportan (no se corrigen acá).
 import { test, expect } from '@playwright/test'
+import { ensureCobro } from './helpers/ensure-cobro.js'
 import { SEED } from './helpers/seed-data.js'
 
 const API = SEED.api
@@ -46,6 +47,7 @@ async function pagarEnPos(page, { cliente, producto, pagos }) {
   const card = page.getByRole('button', { name: new RegExp(producto) })
   await expect(card).toBeVisible({ timeout: 15_000 })
   await card.click()
+  await ensureCobro(page)
   await expect(page.getByText('Productos de esta venta')).toBeVisible()
 
   const pagosSection = page.locator('div.space-y-3').filter({ has: page.getByText('Pagos de esta venta') })
@@ -236,7 +238,7 @@ test('carrito ultra-colapsado: el descuento individual se ve sin desplegar (#148
     const papelera = fila.getByRole('button', { name: `Eliminar ${nombre}` })
     await expect(papelera).toHaveAttribute('title', 'Eliminar línea')
     await papelera.click()
-    const confirmar = page.getByRole('dialog')
+    const confirmar = page.getByRole('alertdialog')
     await expect(confirmar).toContainText('un descuento')
     await confirmar.getByRole('button', { name: 'Cancelar' }).click()
     await expect(fila.getByTestId('linea-descuento')).toHaveText('− Gs 10.000')
@@ -264,6 +266,8 @@ test('split: un bloque marcado como no pagado deja el saldo pendiente y el pedid
     await page.getByRole('button', { name: new RegExp(nombre) }).click()
     await expect(page.getByText('Productos de esta venta')).toBeVisible()
 
+    await ensureCobro(page)
+
     // Dos bloques: 40.000 cobrados y 60.000 que no se cobran.
     const pagos = page.locator('div.space-y-3').filter({ has: page.getByText('Pagos de esta venta') })
     for (const [indice, monto] of [['0', '40000'], ['1', '60000']]) {
@@ -279,7 +283,7 @@ test('split: un bloque marcado como no pagado deja el saldo pendiente y el pedid
     const chip = filaDos.getByRole('button', { name: 'Pagado' })
     await expect(chip).toHaveAttribute('aria-pressed', 'true')
     await chip.click()
-    await expect(filaDos.getByRole('button', { name: 'No pagado' })).toBeVisible()
+    await expect(filaDos.getByRole('button', { name: 'Pendiente' })).toBeVisible()
     await expect(page.getByTestId('cobro-pendiente')).toContainText('Gs 60.000')
     await expect(page.getByTestId('cobro-pagado')).toContainText('Gs 40.000')
     // #355: Pagado/Pendiente viven una sola vez (tiles del cobro); el pie del carrito solo tiene el Total.
@@ -325,17 +329,22 @@ test('retiro en tienda no cobra el envío aunque haya un monto cargado (#187)', 
     await tarjeta.click()
     await expect(page.getByText('Productos de esta venta')).toBeVisible()
 
+    await ensureCobro(page)
+
     // Delivery con costo: el resumen lo muestra.
     await page.locator('#entrega').selectOption('Delivery')
     await page.locator('#monto-entrega').fill('30000')
-    const carrito = page.getByTestId('resumen-compra')
-    await expect(carrito).toContainText('Entrega + Gs 30.000')
+    // El carrito (siempre visible en el cobro) muestra el envío y el total con él.
+    const carrito = page.getByTestId('pos-bloque-carrito')
+    await expect(carrito).toContainText('Envío')
+    await expect(carrito).toContainText('Gs 30.000')
+    await expect(page.getByTestId('carrito-total')).toContainText('Gs 130.000')
 
     // Retiro: el monto se limpia y la venta vuelve al subtotal.
     await page.locator('#entrega').selectOption('Retiro en tienda')
     const monto = page.locator('#monto-entrega')
     await expect(monto).toHaveCount(0) // #391: el monto solo aparece con Delivery/encomienda
-    await expect(carrito).not.toContainText('Entrega +')
+    await expect(carrito).not.toContainText('Envío')
     await expect(page.getByTestId('carrito-total')).toContainText('Gs 100.000')
   } finally {
     await page.evaluate(async ({ api, productId }) => {

@@ -1,13 +1,16 @@
 import './compras.css'
+import Toolbar from '@/components/shared/Toolbar'
+import '@/components/ventas/ventasF3.css'
+import '@/components/shared/gestionProfundo.css'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { resources } from '@/lib/api'
 import { getProductos } from '@/lib/storage'
 import { gs } from '@/utils/calculos'
-import { Badge, Button, Card, EmptyState, Input, Modal, MoneyInput, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, Input, MoneyInput, Select, Skeleton, Textarea, useToast } from '@/components/ui'
+import Popup from '@/components/shared/Popup'
 import SearchField from '@/components/shared/SearchField'
 import AttachmentList from '@/components/shared/AttachmentList'
-import BarraModulo from '@/components/shared/BarraModulo'
 import { GRILLA_DOS_COLUMNAS, PIE_ACCIONES } from '@/components/shared/formulario'
 import Icon from '@/components/shared/Icon'
 import { CELDA_IDENTIDAD } from '@/components/shared/tabla'
@@ -126,21 +129,27 @@ export default function ComprasCentro() {
   }
 
   return (
-    <div className="compras-flujo space-y-4" data-testid="compras-centro">
-      <BarraModulo icono="store" titulo="Compras del Centro" testId="barra-compras-centro">
-        <Button type="button" variant="outline" onClick={cargar} disabled={cargando}>
-          <Icon name="refresh" className="h-3.5 w-3.5" />Actualizar
-        </Button>
-      </BarraModulo>
+    <div className="compras-flujo gp ventas-f3 space-y-4" data-testid="compras-centro">
       <EncabezadoFlujo paso="compras-centro" onIr={(paso) => navigate(paso.ruta)} />
-
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchField value={busqueda} onChange={(evento) => setBusqueda(evento.target.value)} placeholder="Buscar por código, proveedor o producto" ariaLabel="Buscar en compras del Centro" className="min-w-0 flex-1" />
-        <Select value={estado} onChange={(evento) => setEstado(evento.target.value)} className="w-auto" aria-label="Estado de la compra">
-          {ESTADOS_FILTRO.map((clave) => <option key={clave} value={clave}>{clave === 'TODAS' ? 'Todos los estados' : etiquetaCompra(clave)}</option>)}
-        </Select>
-        {totalLibres > 0 && <Badge color="blue">{totalLibres} unidad(es) libres</Badge>}
-      </div>
+      <Toolbar
+        plano
+        lista
+        label="Acciones de Compras del Centro"
+        testId="barra-compras-centro"
+        className="ventas-f3-toolbar"
+        search={<SearchField value={busqueda} onChange={(evento) => setBusqueda(evento.target.value)} placeholder="Buscar por código, proveedor o producto" ariaLabel="Buscar en compras del Centro" />}
+        sort={(
+          <Select value={estado} onChange={(evento) => setEstado(evento.target.value)} className="w-auto" aria-label="Estado de la compra">
+            {ESTADOS_FILTRO.map((clave) => <option key={clave} value={clave}>{clave === 'TODAS' ? 'Todos los estados' : etiquetaCompra(clave)}</option>)}
+          </Select>
+        )}
+        more={totalLibres > 0 ? <Badge color="blue">{totalLibres} unidad(es) libres</Badge> : undefined}
+        primary={(
+          <Button type="button" variant="outline" onClick={cargar} disabled={cargando}>
+            <Icon name="refresh" className="h-3.5 w-3.5" />Actualizar
+          </Button>
+        )}
+      />
 
       {error && <Card className="text-sm text-bad">{error}</Card>}
       {cargando && !compras.length ? (
@@ -217,7 +226,7 @@ export default function ComprasCentro() {
         </div>
       )}
 
-      <Modal open={Boolean(agregar)} onClose={() => !busy && setAgregar(null)} title={`Agregar líneas · ${agregar?.code || ''}`} size="amplio">
+      <Popup open={Boolean(agregar)} onClose={() => !busy && setAgregar(null)} title={`Agregar líneas · ${agregar?.code || ''}`} tamano="lg">
         <form onSubmit={guardarLineas} className="space-y-3">
           <p className="text-sm text-mute">
             Reposición libre sobre una compra <b>activa</b>: no crea otra compra y el stock sigue entrando en la recepción.
@@ -251,16 +260,16 @@ export default function ComprasCentro() {
             <Button type="submit" disabled={busy || !linea.productId || Number(linea.quantity) < 1}>{busy ? 'Agregando…' : 'Agregar líneas'}</Button>
           </div>
         </form>
-      </Modal>
+      </Popup>
 
       <ListaCompraModal compra={listaDe} open={Boolean(listaDe)} onClose={() => setListaDe(null)} />
 
-      <Modal open={Boolean(adjuntosDe)} onClose={() => setAdjuntosDe(null)} title={`Adjuntos · ${adjuntosDe?.code || ''}`} size="amplio">
+      <Popup open={Boolean(adjuntosDe)} onClose={() => setAdjuntosDe(null)} title={`Adjuntos · ${adjuntosDe?.code || ''}`} tamano="lg">
         <p className="text-sm text-mute">La factura o los comprobantes de la compra quedan auditados con el documento.</p>
         {adjuntosDe && <AttachmentList entity="SUPPLY_PURCHASE" entityId={adjuntosDe.id} puedeSubir titulo="Factura de la compra" />}
-      </Modal>
+      </Popup>
 
-      <Modal open={Boolean(cancelar)} onClose={() => !busy && setCancelar(null)} title="Cancelar compra" size="corto">
+      <Popup open={Boolean(cancelar)} onClose={() => !busy && setCancelar(null)} title="Cancelar compra" tamano="sm">
         <form onSubmit={cancelarCompra} className="space-y-3">
           <p className="text-sm text-mute">
             {cancelar?.code} · {cancelar?.supplierName}. Las necesidades que cubría vuelven a «Por comprar». Queda auditado quién y por qué.
@@ -274,7 +283,7 @@ export default function ComprasCentro() {
             <Button type="submit" variant="danger" disabled={motivo.trim().length < 3 || busy}>{busy ? 'Cancelando…' : 'Cancelar compra'}</Button>
           </div>
         </form>
-      </Modal>
+      </Popup>
     </div>
   )
 }

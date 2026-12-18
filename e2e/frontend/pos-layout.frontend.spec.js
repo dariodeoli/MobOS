@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { ensureCobro } from '../helpers/ensure-cobro.js'
+import { esperarAnimaciones } from '../helpers/animaciones.js'
 
 // POS redesign (owner feedback): sin solapes, teléfono en una fila, catálogo
 // denso y sin scroll horizontal. Demo frontend-only (sin backend).
 const out = process.env.MOBOS_QA_OUT || '/tmp/mobos-pos-layout-qa'
 
-async function enterPos(page, width, height = 900, dark = false, conCarrito = false, inflar = 0) {
+async function enterPos(page, width, height = 900, dark = false, conCarrito = false, inflar = 0, abrirCobro = true) {
   await page.setViewportSize({ width, height })
   await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' })
   await page.route('**/api/**', route =>
@@ -24,6 +26,7 @@ async function enterPos(page, width, height = 900, dark = false, conCarrito = fa
     : page.getByTestId('shell-lateral').getByRole('navigation', { name: 'Navegación principal', exact: true })
   await nav.getByRole('button', { name: 'Vender', exact: true }).click()
   await expect(page.getByTestId('pos-bloque-productos')).toBeVisible()
+  if (conCarrito && abrirCobro && width >= 1024) await ensureCobro(page)
 }
 
 // Catálogo grande: clona productos del demo con nombres propios (inventario real).
@@ -68,24 +71,22 @@ async function assertNoOverlap(page, label) {
       cobro: boxes['pos-cobro'],
       cliente: boxes['pos-bloque-cliente'],
       productos: boxes['pos-bloque-productos'],
-      entrega: await page.locator('#entrega').boundingBox(),
+      entrega: await caja(page.locator('#entrega')),
       monto: await caja(page.locator('#monto-entrega')),
-      pagos: await page.getByTestId('pos-bloque-pagos').boundingBox(),
-      agregar: await page.getByRole('button', { name: '+ Agregar pago' }).boundingBox(),
-      gift: await page.getByRole('button', { name: '+ Canjear gift card' }).boundingBox(),
+      pagos: await caja(page.getByTestId('pos-bloque-pagos')),
+      agregar: await caja(page.getByRole('button', { name: '+ Agregar pago' })),
+      gift: await caja(page.getByRole('button', { name: 'Gift card', exact: true })),
       total: await page.getByTestId('carrito-total').boundingBox(),
-      tiles: await page.getByTestId('pos-tiles-resumen').boundingBox(),
+      tiles: await caja(page.getByTestId('pos-tiles-resumen')),
     }
     const col = boxes['pos-columna-venta']
     if (col && (await page.viewportSize()).width >= 1024) {
-      for (const id of ['pos-bloque-cliente', 'pos-bloque-productos'])
+      for (const id of ['pos-bloque-productos'])
         expect(inter(col, boxes[id]), `${label} scroll ${scrollY}: la columna de venta solapa ${id}`).toBe(false)
-      // Pegada: su borde superior queda en pantalla mientras haya fila donde
-      // seguir al catálogo; al llegar al final de la fila queda apoyada ahí.
-      const grid = await page.locator('.pos-layout').boundingBox()
-      const alFinal = Math.abs(col.y + col.height - (grid.y + grid.height)) <= 2
-      expect(col.y >= -1 || alFinal, `${label} scroll ${scrollY}: columna pegada (y=${col.y})`).toBe(true)
-      expect(col.y, `${label} scroll ${scrollY}: columna no se despega hacia abajo`).toBeLessThan(200)
+      // El cliente pertenece a la columna; sus límites quedan dentro de ella.
+      const cliente = boxes['pos-bloque-cliente']
+      expect(cliente.x).toBeGreaterThanOrEqual(col.x - 1)
+      expect(cliente.x + cliente.width).toBeLessThanOrEqual(col.x + col.width + 1)
     }
     for (const k of Object.keys(probes)) if (!probes[k]) delete probes[k]
     const names = Object.keys(probes)
@@ -102,7 +103,7 @@ async function assertNoOverlap(page, label) {
 for (const width of [1280, 1440, 1920]) {
   test(`POS sin solapes ni scroll horizontal a ${width}px`, async ({ page }) => {
     await mkdir(out, { recursive: true })
-    await enterPos(page, width, 900, false, true)
+    await enterPos(page, width, 900, false, true, 0, false)
     await assertNoOverlap(page, `${width}`)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     // Los importes completos no se cortan.
@@ -113,32 +114,51 @@ for (const width of [1280, 1440, 1920]) {
 }
 
 for (const width of [1280, 1440, 1920]) {
-  test(`escritorio ${width}: cliente arriba del catálogo, carrito + cobro a la derecha, Cobrar sin deslizar y un solo Total`, async ({ page }) => {
+  test(`escritorio ${width}: catálogo a la izquierda, ticket fijo a la derecha, Cobrar sin deslizar y un solo Total`, async ({ page }) => {
     await mkdir(out, { recursive: true })
-    await enterPos(page, width, 900, false, true)
+    await enterPos(page, width, 900, false, true, 0, false)
     const cliente = await page.getByTestId('pos-bloque-cliente').boundingBox()
     const productos = await page.getByTestId('pos-bloque-productos').boundingBox()
     const columna = await page.getByTestId('pos-columna-venta').boundingBox()
     const carrito = await page.getByTestId('pos-bloque-carrito').boundingBox()
-    const cobro = await page.getByTestId('pos-cobro').boundingBox()
-    // Izquierda: cliente → productos (mismo ancho y misma x); derecha: carrito → cobro.
-    expect(Math.abs(cliente.x - productos.x)).toBeLessThan(2)
-    expect(Math.abs(cliente.width - productos.width)).toBeLessThan(2)
-    expect(cliente.y + cliente.height).toBeLessThanOrEqual(productos.y + 1)
-    expect(cliente.x + cliente.width).toBeLessThanOrEqual(columna.x + 1)
+    // Catálogo a la izquierda; cliente y carrito en el ticket (rediseño del POS).
     expect(productos.x + productos.width).toBeLessThanOrEqual(columna.x + 1)
-    expect(carrito.y + carrito.height).toBeLessThanOrEqual(cobro.y + 1)
-    expect(Math.abs(carrito.y - cliente.y)).toBeLessThan(40)
-    // «Cobrar» (submit) alcanzable sin deslizar la página.
-    const cobrar = page.getByTestId('pos-cobro').locator('button[type="submit"]').first()
+    expect(Math.abs(cliente.x - carrito.x)).toBeLessThan(2)
+    expect(cliente.y + cliente.height).toBeLessThanOrEqual(carrito.y + 1)
+    // Rediseño total: ticket de ancho fijo de 440 px desde 1280 y 480 px desde
+    // 1600 (400 px más abajo); el catálogo se lleva el resto.
+    if (width >= 1280) expect(Math.abs(columna.width - (width >= 1600 ? 480 : 440))).toBeLessThanOrEqual(2)
+    // Scroll de PÁGINA (sin scroll interno): ni el catálogo ni el ticket encierran su contenido
+    // en una ventana propia, y el ticket queda pegado arriba mientras se desliza el catálogo.
+    const interno = await page.evaluate(() => ['pos-bloque-productos', 'pos-columna-venta', 'pos-carrito-cuerpo'].map(id => {
+      const el = document.querySelector(`[data-testid="${id}"]`)
+      return [id, getComputedStyle(el).overflowY, el.scrollHeight - el.clientHeight]
+    }))
+    for (const [id, overflowY] of interno) expect(['auto', 'scroll'], `${id} sin scroll interno`).not.toContain(overflowY)
+    expect(interno.every(([, , sobra]) => sobra <= 1)).toBe(true)
+    expect(await page.getByTestId('pos-columna-venta').evaluate(el => getComputedStyle(el).position)).toBe('sticky')
+    // Sin espacio muerto: el POS llega al borde inferior de la pantalla (900) como mínimo.
+    expect(columna.y + columna.height, 'el ticket llega abajo').toBeGreaterThanOrEqual(900 - 80)
+    expect(productos.y + productos.height, 'el catálogo llega abajo').toBeGreaterThanOrEqual(900 - 80)
+    // «Cobrar» (abre el cobro) alcanzable sin deslizar la página.
+    const cobrar = page.getByTestId('carrito-listo')
     const b = await cobrar.boundingBox()
     expect(b.y + b.height, 'Cobrar dentro de la pantalla').toBeLessThanOrEqual(900)
     expect(b.height).toBeGreaterThanOrEqual(44)
-    // Un solo Total visible: en el pie del carrito, no repetido en el cobro.
+    await expect(cobrar).toContainText('Cobrar')
+    // Un solo Total visible: en el pie del ticket.
     await expect(page.getByTestId('carrito-total')).toHaveCount(1)
     await expect(page.getByTestId('cobro-total')).toHaveCount(1)
-    await expect(page.getByTestId('pos-cobro').getByTestId('carrito-total')).toHaveCount(0)
+    // El cobro es una pantalla propia: «Falta cobrar» y Confirmar sin deslizar.
+    await cobrar.click()
+    const cobro = page.getByTestId('pos-cobro')
+    await expect(cobro).toBeVisible()
+    await expect(page.getByTestId('pos-falta-hero')).toContainText('Falta cobrar')
+    await expect(cobro.getByTestId('carrito-total')).toHaveCount(0)
     await expect(page.getByTestId('pos-tiles-resumen')).not.toContainText('Total')
+    const guardar = await cobro.locator('button[type="submit"]').first().boundingBox()
+    expect(guardar.y + guardar.height, 'Confirmar dentro de la pantalla').toBeLessThanOrEqual(900)
+    expect(guardar.height).toBeGreaterThanOrEqual(44)
     if (width === 1440) await page.screenshot({ path: `${out}/pos-layout-1440.png` })
   })
 }
@@ -148,7 +168,7 @@ test('POS 375px sin scroll horizontal', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 })
 
-test('catálogo denso: ≥12 productos sobre el pliegue a 1440x900 y una sola franja de acciones', async ({ page }) => {
+test('catálogo denso: ≥12 productos sobre el pliegue a 1440x900 y las acciones en la fila del ticket', async ({ page }) => {
   await mkdir(out, { recursive: true })
   await enterPos(page, 1440, 900)
   const cards = page.locator('.pos-product-card')
@@ -156,34 +176,45 @@ test('catálogo denso: ≥12 productos sobre el pliegue a 1440x900 y una sola fr
   const boxes = await cards.evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { y: r.y, b: r.bottom, h: r.height, w: r.width } }))
   expect(boxes.filter(b => b.b <= 900).length).toBeGreaterThanOrEqual(12)
   for (const b of boxes) expect(b.h).toBeGreaterThanOrEqual(44)
-  // Las acciones (Ventas suspendidas · Gift cards) viven en el encabezado de Productos, no en una franja aparte.
-  const head = await page.getByTestId('pos-bloque-productos').boundingBox()
+  // Rediseño total: las acciones secundarias (Ventas suspendidas · Gift cards…)
+  // son una fila de íconos del ticket, sobre el resumen y el Total.
+  const ticket = await page.getByTestId('pos-columna-venta').boundingBox()
   const mas = await page.getByTestId('pos-suspendidas').boundingBox()
-  expect(mas.y).toBeGreaterThanOrEqual(head.y)
-  expect(mas.y + mas.height).toBeLessThanOrEqual(head.y + 70)
+  const gift = await page.getByTestId('pos-gift-cards').boundingBox()
+  const total = await page.getByTestId('carrito-total').boundingBox()
+  expect(mas.x).toBeGreaterThanOrEqual(ticket.x)
+  expect(mas.x + mas.width).toBeLessThanOrEqual(ticket.x + ticket.width)
+  expect(Math.abs(mas.y - gift.y), 'una sola fila de acciones').toBeLessThan(4)
+  expect(mas.y + mas.height).toBeLessThanOrEqual(total.y)
+  expect(mas.height).toBeGreaterThanOrEqual(36)
   await page.screenshot({ path: `${out}/1440-pos-light.png` })
 })
 
 test('teléfono: código y número en una sola fila, RUC aparte y por contenido (#389)', async ({ page }) => {
   await enterPos(page, 1440, 900)
   await page.getByTestId('pos-bloque-cliente').getByText('Datos de contacto, RUC/CI y direcciones').click()
+  await expect(page.getByRole('dialog', { name: 'Datos del cliente' })).toBeVisible()
+  await expect(page.getByLabel('Teléfono del cliente')).toBeVisible()
+  await esperarAnimaciones(page)
   const code = await page.getByRole('combobox', { name: 'Código de país' }).or(page.getByRole('button', { name: /Código de país/ })).first().boundingBox()
   const num = await page.getByLabel('Teléfono del cliente').boundingBox()
   expect(Math.abs((code.y + code.height / 2) - (num.y + num.height / 2))).toBeLessThan(6)
   expect(num.x).toBeGreaterThanOrEqual(code.x + code.width - 1)
   // #389: los datos cortos ya no ocupan todo el ancho (docs/CAMPOS.md §2.1):
-  // el teléfono con su código mide <= 20rem y el CI/RUC <= 16rem, en su propia fila.
+  // el teléfono con su código mide <= 20rem y el CI/RUC <= 16rem; al ser cortos comparten fila.
   expect(num.x + num.width - code.x).toBeLessThanOrEqual(320 + 1.5)
   const ruc = await page.getByLabel('CI o RUC del cliente', { exact: true }).boundingBox()
   expect(ruc.width).toBeLessThanOrEqual(256 + 1.5)
-  expect(ruc.y + ruc.height).toBeLessThanOrEqual(code.y)
+  // CI/RUC y teléfono van en la misma fila (cortos juntos) o el RUC arriba; nunca se pisan.
+  expect(ruc.x + ruc.width <= code.x + 1 || ruc.y + ruc.height <= code.y).toBe(true)
   await page.screenshot({ path: `${out}/1440-cliente.png` })
 })
 
 test('POS oscuro a 1440 sin solapes', async ({ page }) => {
   await mkdir(out, { recursive: true })
-  await enterPos(page, 1440, 900, true, true)
+  await enterPos(page, 1440, 900, true, true, 0, false)
   await assertNoOverlap(page, 'dark')
+  await ensureCobro(page)
   await page.getByTestId('pos-cobro').scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${out}/1440-pos-cobro.png` })
 })
@@ -244,16 +275,17 @@ async function elegirClienteDemo(page, texto = 'Luc') {
   await expect(page.getByTestId('cliente-elegido')).toBeVisible()
 }
 
-test('escritorio 1440: columnas 50/50, catálogo de 3 columnas y primer contenido arriba', async ({ page }) => {
+test('escritorio 1440: catálogo flexible, ticket de 440 px y primer contenido arriba', async ({ page }) => {
   await mkdir(out, { recursive: true })
-  await enterPos(page, 1440, 900, false, true)
+  await enterPos(page, 1440, 900, false, true, 0, false)
   const izq = await page.getByTestId('pos-bloque-productos').boundingBox()
-  const der = await page.getByTestId('pos-bloque-carrito').boundingBox()
-  expect(Math.abs(izq.width - der.width), `izq ${izq.width} der ${der.width}`).toBeLessThanOrEqual(24)
+  const der = await page.getByTestId('pos-columna-venta').boundingBox()
+  expect(Math.abs(der.width - 440), `ticket ${der.width}`).toBeLessThanOrEqual(2)
+  expect(izq.width).toBeGreaterThan(der.width)
   expect(Math.min(izq.y, der.y)).toBeLessThanOrEqual(132)
   const columnas = await page.locator('.pos-product-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
-  expect(columnas).toBe(3)
-  // 1024-1280: Productos lleva más ancho que el carrito (55/45).
+  expect(columnas).toBeGreaterThanOrEqual(3)
+  // 1024-1280: el ticket cede ancho (400 px) y Productos lleva más.
   await page.setViewportSize({ width: 1100, height: 900 })
   const p2 = await page.getByTestId('pos-bloque-productos').boundingBox()
   const c2 = await page.getByTestId('pos-bloque-carrito').boundingBox()
@@ -312,6 +344,7 @@ test('entrega: el monto solo aparece con Delivery o encomienda y no hay texto de
 
 test('pagos: sin «Equivalente» en cuentas en guaraníes y «Paga al recibir» oculta los pagos', async ({ page }) => {
   await enterPos(page, 1440, 900, false, true)
+  await ensureCobro(page)
   const cobro = page.getByTestId('pos-cobro')
   await cobro.getByRole('button', { name: '+ Agregar pago' }).click()
   const fila = page.getByTestId('pago-fila-0')
@@ -319,15 +352,15 @@ test('pagos: sin «Equivalente» en cuentas en guaraníes y «Paga al recibir» 
   await page.getByRole('listbox', { name: 'Cuentas de cobro' }).getByRole('option').first().click()
   await expect(fila.getByTestId('cuenta-capsula')).toBeVisible()
   await expect(fila.getByText(/^Equivalente/)).toHaveCount(0)
-  await expect(fila.getByTestId('cuenta-cambiar')).toBeVisible()
+  await expect(fila.getByRole('button', { name: 'Más acciones del pago 1' })).toBeVisible()
   // Con un pago cargado, «Paga al recibir» pide confirmación antes de descartarlo.
   await cobro.getByTestId('pos-paga-al-recibir').click()
-  const dialogo = page.getByRole('dialog', { name: /Descartar los pagos cargados/ })
+  const dialogo = page.getByRole('alertdialog', { name: /Descartar los pagos cargados/ })
   await expect(dialogo).toBeVisible()
   await dialogo.getByRole('button', { name: 'Cancelar' }).click()
   await expect(page.getByTestId('pago-fila-0')).toBeVisible()
   await cobro.getByTestId('pos-paga-al-recibir').click()
-  await page.getByRole('dialog', { name: /Descartar los pagos cargados/ }).getByRole('button', { name: 'Descartar pagos' }).click()
+  await page.getByRole('alertdialog', { name: /Descartar los pagos cargados/ }).getByRole('button', { name: 'Descartar pagos' }).click()
   await expect(page.getByTestId('pago-fila-0')).toHaveCount(0)
   await expect(cobro.getByRole('button', { name: '+ Agregar pago' })).toBeHidden()
   await expect(cobro.locator('button[type="submit"]').first()).toContainText('paga al recibir')
@@ -350,7 +383,8 @@ for (const ancho of [375, 1440]) {
     const tope = Math.max(...actuales) + 8
     for (const m of medidas.filter(item => item.foto)) {
       expect(m.lado).toBeGreaterThanOrEqual(40)
-      expect(m.lado).toBeLessThanOrEqual(48)
+      // Desde 1280 la «venta rápida» usa foto de 64 px (posCobro.css); debajo, 40-48.
+      expect(m.lado).toBeLessThanOrEqual(ancho >= 1280 ? 64 : 48)
       expect(m.alto, `con foto ${m.alto}, tope ${tope}`).toBeLessThanOrEqual(tope)
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(ancho)
@@ -380,3 +414,95 @@ for (const width of [320, 390, 1440]) for (const dark of [false, true]) {
     }
   })
 }
+
+// ── POS con espacio (22-10-2026): catálogo a todo el alto, lista/cuadrícula, «Nuevo producto» en
+// la cabecera con X roja, nada suelto en una fila y Paso 2 con «Volver» y «Nueva venta».
+test('vista Lista/Cuadrícula del catálogo: filas compactas, persiste y «Nuevo producto» va en la barra de búsqueda', async ({ page }) => {
+  await enterPos(page, 1440, 900)
+  const bloque = page.getByTestId('pos-bloque-productos')
+  const nuevo = bloque.getByTestId('pos-nuevo-producto')
+  await expect(nuevo).toBeVisible()
+  // Rediseño total: sin título visible «Productos»; «Nuevo producto» comparte la
+  // fila de la barra de búsqueda (comando).
+  const buscar = await page.locator('#pos-busqueda-producto input').boundingBox()
+  const nb = await nuevo.boundingBox()
+  expect(Math.abs((nb.y + nb.height / 2) - (buscar.y + buscar.height / 2)), 'Nuevo producto en la fila de la búsqueda').toBeLessThan(8)
+  expect(nb.x).toBeGreaterThan(buscar.x + buscar.width - 1)
+  // El selector de vista comparte fila con los chips: ningún control solo.
+  const vista = await page.getByTestId('pos-vista-catalogo').boundingBox()
+  const chips = await page.getByTestId('pos-chips-accesorio').boundingBox()
+  expect(Math.abs((vista.y + vista.height / 2) - (chips.y + chips.height / 2))).toBeLessThan(8)
+
+  await page.getByTestId('pos-vista-lista').click()
+  await expect(page.getByTestId('pos-vista-lista')).toHaveAttribute('aria-pressed', 'true')
+  const filas = page.locator('.pos-product-fila')
+  await expect.poll(() => filas.count()).toBeGreaterThan(8)
+  const altos = await filas.evaluateAll(els => els.map(e => e.getBoundingClientRect().height))
+  for (const alto of altos) { expect(alto).toBeGreaterThanOrEqual(44); expect(alto).toBeLessThanOrEqual(96) }
+  await expect(filas.first().getByTestId('pos-precio-aplicable')).toContainText('Gs')
+  await expect(filas.first().getByTestId('pos-stock-condicion')).toContainText('Nuevo')
+  // Sin lista de precios ni «elegí variante» en las tarjetas.
+  await expect(page.locator('.pos-product-card').filter({ hasText: /elegí variante|Lista Mayorista|Minorista/ })).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('mobos:pos-catalogo-vista'))).toBe('lista')
+  await page.reload()
+  await expect(page.getByTestId('pos-bloque-productos')).toBeVisible()
+  await expect(page.getByTestId('pos-vista-lista')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByTestId('pos-vista-cuadricula').click()
+  await expect(page.locator('.pos-product-fila')).toHaveCount(0)
+})
+
+test('Nuevo producto abre un popup con X roja arriba y Esc lo cierra', async ({ page }) => {
+  await enterPos(page, 1440, 900)
+  await page.getByTestId('pos-nuevo-producto').click()
+  const popup = page.getByRole('dialog', { name: 'Nuevo producto' })
+  await expect(popup).toBeVisible()
+  await esperarAnimaciones(page)
+  const x = popup.getByRole('button', { name: 'Cerrar', exact: true })
+  const caja = await popup.boundingBox()
+  const xb = await x.boundingBox()
+  expect(xb.y - caja.y).toBeLessThan(60)
+  expect(caja.x + caja.width - (xb.x + xb.width)).toBeLessThan(40)
+  expect(xb.width).toBeGreaterThanOrEqual(44)
+  await page.keyboard.press('Escape')
+  await expect(popup).toHaveCount(0)
+})
+
+for (const [w, h] of [[1440, 900], [1280, 800]]) {
+  test(`sin espacio muerto bajo el POS a ${w}×${h}`, async ({ page }) => {
+    await enterPos(page, w, h)
+    await esperarAnimaciones(page)
+    const m = await page.evaluate(() => {
+      const bajo = id => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect().bottom
+      return { prod: bajo('pos-bloque-productos'), col: bajo('pos-columna-venta') }
+    })
+    expect(m.prod, `${w}x${h}: el catálogo llega al borde inferior`).toBeGreaterThanOrEqual(h - 70)
+    expect(m.col, `${w}x${h}: el ticket llega al borde inferior`).toBeGreaterThanOrEqual(h - 70)
+    await expect(page.getByText('Detalles de la venta y del día')).toHaveCount(0)
+  })
+}
+
+test('Paso 2: «Volver a productos» y «Nueva venta» en la cabecera; Esc vuelve; Nueva venta confirma', async ({ page }) => {
+  await enterPos(page, 1440, 900, false, true, 0, true)
+  const cab = page.getByTestId('pos-cobro-header')
+  await expect(cab).toBeVisible()
+  const volver = cab.getByRole('button', { name: /Volver a productos/ })
+  const nueva = cab.getByRole('button', { name: 'Nueva venta' })
+  const vb = await volver.boundingBox(), nb = await nueva.boundingBox(), cb = await cab.boundingBox()
+  expect(vb.x - cb.x).toBeLessThan(20)
+  expect(cb.x + cb.width - (nb.x + nb.width)).toBeLessThan(20)
+  expect(Math.abs(vb.y - nb.y)).toBeLessThan(6)
+  // «Editar productos» vive en la cabecera «Productos de esta venta», no solo en una fila.
+  const car = await page.getByTestId('pos-bloque-carrito').boundingBox()
+  const ed = await page.getByTestId('carrito-editar').boundingBox()
+  expect(ed.y - car.y).toBeLessThan(70)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pos-cobro')).toBeHidden()
+  await expect(page.getByTestId('carrito-listo')).toBeVisible()
+  await page.getByTestId('carrito-listo').click()
+  await page.getByTestId('pos-cobro-header').getByRole('button', { name: 'Nueva venta' }).click()
+  const alerta = page.getByRole('alertdialog')
+  await expect(alerta).toBeVisible()
+  await alerta.getByRole('button', { name: 'Vaciar y empezar' }).click()
+  await expect(page.getByTestId('pos-cobro')).toHaveCount(0)
+  await expect(page.getByTestId('carrito-total')).toContainText('Gs 0')
+})

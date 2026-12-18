@@ -26,12 +26,11 @@ async function extraer(page, field, name) {
   await field.fill('80012345-0')
   const root = field.locator('xpath=ancestor::*[contains(@class,"mobos-ruc-field")][1]')
   await root.getByRole('button', { name: 'Extraer los datos del RUC', exact: true }).click()
-  await expect(root.getByRole('button', { name: 'Usar estos datos', exact: true })).toBeVisible()
+  await expect(root.getByText(/Datos del RUC cargados|datos de ejemplo cargados/)).toBeVisible()
   await expect(root.getByText('Simulada en demo', { exact: true })).toHaveCount(0)
-  await expect(name, 'preview no cambia campo').toHaveValue(before)
-  const official = await root.locator('b').first().innerText()
-  await root.getByRole('button', { name: 'Usar estos datos', exact: true }).click()
-  await expect(name).toHaveValue(official)
+  expect(before).not.toBe('COMERCIAL QA 80012345 S.A.')
+  const official = await name.inputValue()
+  expect(official).toBe('COMERCIAL QA 80012345 S.A.')
   await expect(field).toHaveValue('80012345-0')
   return official
 }
@@ -67,7 +66,8 @@ for (const width of [390, 1440]) {
     await edit.click()
     const form = page.getByTestId('cuenta-form')
     const official = await extraer(page, form.locator('#pa-document'), form.locator('#pa-holder'))
-    await form.getByRole('button', { name: 'Guardar cuenta', exact: true }).click()
+    // El botón vive en el pie fijo del Popup, fuera del <form> (asociado por su atributo form).
+    await page.getByRole('dialog').getByRole('button', { name: 'Guardar cuenta', exact: true }).click()
     await expect(form).toHaveCount(0)
     await page.getByRole('button', { name: editName, exact: true }).click()
     await expect(form.locator('#pa-holder')).toHaveValue(official)

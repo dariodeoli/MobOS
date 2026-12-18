@@ -14,6 +14,7 @@ import { selectInventorySection } from './helpers/shell-navigation.js'
 //
 // Capturas: MOBOS_297_CAPTURAS=docs/qa/297-validacion-global \
 //   npx playwright test e2e/qa-297-validacion-global.spec.js
+import { ensureCobro } from './helpers/ensure-cobro.js'
 import { test, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -94,7 +95,7 @@ test('#297 · compra incompleta: crear pedido bloqueado y la línea señala qué
 
 test('#297 · impresora sin configuración: guardar bloqueado hasta completar nombre y destino', async ({ page }) => {
   await entrarDemo(page)
-  await page.goto('/configuracion/dispositivos')
+  await page.goto('/configuracion/impresion')
   await page.getByRole('button', { name: 'Agregar impresora' }).click()
   const panel = page.getByRole('dialog', { name: 'Agregar impresora' })
   const guardar = panel.getByRole('button', { name: 'Guardar impresora' })
@@ -123,7 +124,8 @@ test('#297 · impresora sin configuración: guardar bloqueado hasta completar no
 test('#297 · promoción incompleta: crear cupón bloqueado hasta completar los datos', async ({ page }) => {
   await entrarDemo(page)
   await page.goto('/promociones')
-  const form = page.locator('form').filter({ hasText: 'Crear cupón' })
+  await page.getByRole('button', { name: 'Nuevo cupón' }).click()
+  const form = page.getByRole('dialog', { name: 'Crear cupón' })
   const crear = form.getByRole('button', { name: 'Crear cupón' })
 
   await expect(crear).toBeDisabled()
@@ -209,9 +211,10 @@ test('#297 · POS: con total Gs 0 no se canjean gift cards ni se cargan pagos', 
   const fila = page.locator('#pos-resumen-venta .divide-y > div').first()
   await fila.getByRole('button', { name: /^Ver detalle de / }).click()
   await fila.getByLabel(/^Precio de venta de /).fill('0')
+  await ensureCobro(page)
 
   const pagar = page.getByRole('button', { name: '+ Agregar pago' })
-  const canjear = page.getByRole('button', { name: '+ Canjear gift card' })
+  const canjear = page.getByRole('button', { name: 'Gift card', exact: true })
   await expect(page.getByTestId('cobro-total-cero')).toContainText('Cargá un producto con precio')
   await expect(pagar).toBeDisabled()
   await expect(canjear).toBeDisabled()
@@ -219,7 +222,10 @@ test('#297 · POS: con total Gs 0 no se canjean gift cards ni se cargan pagos', 
   await capturar(page, '07-pos-total-cero')
 
   // Con precio real vuelven a quedar disponibles.
+  await page.getByTestId('carrito-editar').click()
+  await fila.getByRole('button', { name: /^Ver detalle de / }).click()
   await fila.getByLabel(/^Precio de venta de /).fill('45000')
+  await ensureCobro(page)
   await expect(pagar).toBeEnabled()
   await expect(canjear).toBeEnabled()
 })

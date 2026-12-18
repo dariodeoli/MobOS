@@ -1,10 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSesion } from '@/lib/sesion'
+import { useModulos } from '@/lib/useModulos'
 import { resources } from '@/lib/api'
 import { getProductos } from '@/lib/storage'
 import { num } from '@/utils/calculos'
 import { obligatorio } from 'owncoding-ui/utils'
-import { Aviso, Badge, Button, Card, EmptyState, FormField, IconAction, Input, Modal, MoneyInput, SaveActions, Select, useResultado, useToast, useValidacionCampos } from '@/components/ui'
+import { Aviso, Badge, Button, Card, EmptyState, FormField, IconAction, Input, MoneyInput, Select, useResultado, useToast, useValidacionCampos } from '@/components/ui'
+import { FormActions } from '@/components/shared/popupKit'
+import Popup from '@/components/shared/Popup'
+import PopupConfirmar from '@/components/shared/PopupConfirmar'
+import '@/components/ventas/ventasF3.css'
+import '@/components/shared/gestionProfundo.css'
 import ProductCombobox from '@/components/shared/ProductCombobox'
 import Switch from '@/components/shared/Switch'
 import PercentField, { formatPercent, parsePercent } from '@/components/shared/PercentField'
@@ -21,10 +27,14 @@ import Icon from '@/components/shared/Icon'
 // escalón por cantidad > lista del cliente > mayorista > minorista > USD.
 const itemVacio = () => ({ scope: 'PRODUCT', productId: '', category: '', valuePct: '' })
 const tierVacio = () => ({ minQuantity: '', unitPricePyg: '' })
-const AYUDA_PRECIOS = 'Listas por cliente y precios por cantidad. El POS resuelve el mejor precio; la lista asignada gana sobre mayorista y minorista.'
+const AYUDA_PRECIOS_BASE = 'Listas por cliente y precios por cantidad. El POS resuelve el mejor precio; la lista asignada gana sobre el precio '
+const ayudaPrecios = mayoristas => `${AYUDA_PRECIOS_BASE}${mayoristas ? 'mayorista y minorista.' : 'de venta.'}`
 
 export default function Precios() {
   const { sesion, esDemo } = useSesion()
+  // Mayoristas apagado: los textos no hablan de precio mayorista (las listas se conservan).
+  const mayoristas = useModulos().activo('mayoristas')
+  const AYUDA_PRECIOS = ayudaPrecios(mayoristas)
   const toast = useToast()
   const avisar = useResultado()
   const [listas, setListas] = useState([])
@@ -81,7 +91,7 @@ export default function Precios() {
 
   // Fusión por id: nunca se pierde un producto ya visible (el catálogo de la
   // API viene paginado y el recién creado puede quedar afuera de la página).
-  function fusionarProductos(filas) {
+  const fusionarProductos = useCallback((filas) => {
     if (!Array.isArray(filas)) return
     setProductos((actuales) => {
       const porId = new Map(actuales.map(p => [p.id, p]))
@@ -91,16 +101,18 @@ export default function Precios() {
       }
       return [...porId.values()]
     })
-  }
+  }, [])
 
   // Al tipear en un buscador de producto se consulta al servidor y se fusiona:
   // así aparecen también los productos creados después de abrir la pantalla.
-  async function buscarProductos(texto) {
+  // Identidad estable: el buscador la usa como dependencia de un efecto; si
+  // cambiara en cada render, fusionar → render → buscar de nuevo, sin fin.
+  const buscarProductos = useCallback(async (texto) => {
     if (esDemo || String(texto || '').trim().length < 2) return
     try {
       fusionarProductos(await resources.products.list(texto.trim()))
     } catch { /* la búsqueda del servidor es un extra */ }
-  }
+  }, [esDemo, fusionarProductos])
 
   // #323: reglas por campo del formulario. Los ítems llevan su error junto al
   // control (producto/categoría y porcentaje) con las reglas compartidas.
@@ -242,7 +254,7 @@ export default function Precios() {
     </Card>
   )
 
-  return <div className="space-y-4">
+  return <div className="gp ventas-f3 space-y-4" data-testid="precios-pagina">
     {/* Una barra por pestaña (docs/PANTALLAS.md regla 7): la acción de la pestaña; la
         descripción vive en el tooltip de ayuda, no como texto fijo. */}
     <BarraModulo titulo="Precios" testId="barra-precios" segmentos={<SegmentosToolbar />}>
@@ -257,8 +269,8 @@ export default function Precios() {
         <p className="mt-1 text-xs text-mute">Descuento o recargo por producto o categoría, sobre el precio del cliente; se asigna en su ficha.</p>
       </div>
       {error && <Aviso tono="error">{error}</Aviso>}
-      {cargando ? <p className="text-sm text-mute">Cargando listas…</p> : !listas.length ? <EmptyState compact icon="store" title="Todavía no hay listas de precios." /> : <div className="space-y-2">
-        {listas.map(lista => <div key={lista.id} data-testid="lista-precio-fila" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ink-600 bg-ink-800/40 p-3">
+      {cargando ? <p className="text-sm text-mute">Cargando listas…</p> : !listas.length ? <EmptyState compact icon="store" title="Todavía no hay listas de precios." description="Creá una lista para dar descuento o recargo a clientes puntuales." /> : <div className="gp-lista">
+        {listas.map((lista, indice) => <div key={lista.id} data-testid="lista-precio-fila" style={{ '--i': Math.min(indice, 12) }} className="gp-fila justify-between">
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-2 text-sm font-semibold"><span className="truncate">{lista.name}</span><Badge color={lista.isActive ? 'green' : 'slate'}>{lista.isActive ? 'Activa' : 'Inactiva'}</Badge></p>
             <p className="mt-1 text-xs text-mute">{(lista.items || []).length} ítem{(lista.items || []).length === 1 ? '' : 's'}{resumenItems(lista.items) ? ` · ${resumenItems(lista.items)}` : ''}</p>
@@ -298,18 +310,18 @@ export default function Precios() {
     </Card>
     </div>
 
-    <Modal
+    <Popup
       open={editor !== null}
       onClose={() => setEditor(null)}
       dirty={editorDirty}
       busy={busy}
       title={editor?.id ? 'Editar lista de precios' : 'Nueva lista de precios'}
-      size="amplio"
+      tamano="lg"
     >
       {editor && <form onSubmit={guardarLista} className="space-y-4">
         <div className={GRILLA_DOS_COLUMNAS}>
           <FormField label="Nombre" htmlFor="lista-nombre" error={errorDe('nombre')}>
-            <Input id="lista-nombre" value={editor.name} onChange={event => { limpiar('nombre'); setEditor(current => ({ ...current, name: event.target.value })) }} placeholder="Mayorista VIP, Empresas…" />
+            <Input id="lista-nombre" value={editor.name} onChange={event => { limpiar('nombre'); setEditor(current => ({ ...current, name: event.target.value })) }} placeholder={mayoristas ? 'Mayorista VIP, Empresas…' : 'Empresas, Clientes VIP…'} />
           </FormField>
           <label className="flex items-center gap-2 self-end text-sm text-mute"><Switch checked={editor.isActive} onChange={event => setEditor(current => ({ ...current, isActive: event.target.checked }))} />Lista activa</label>
         </div>
@@ -341,15 +353,22 @@ export default function Precios() {
           <Button type="button" variant="outline" onClick={() => { limpiar(); setEditor(current => ({ ...current, items: [...current.items, itemVacio()] })) }}>+ Ítem</Button>
         </div>
         {errorLista && <Aviso tono="error">{errorLista}</Aviso>}
-        <SaveActions pendiente={busy}>
+        <FormActions>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => setEditor(null)}>Cancelar</Button>
           <Button type="submit" disabled={busy || !editor.name.trim()}>{busy ? 'Guardando…' : 'Guardar lista'}</Button>
-        </SaveActions>
+        </FormActions>
       </form>}
-    </Modal>
+    </Popup>
 
-    <Modal open={aBorrar !== null} onClose={() => !busy && setABorrar(null)} title={`¿Eliminar ${aBorrar?.name || 'la lista'}?`} size="corto">
-      <p className="text-sm text-mute">Los clientes con esta lista asignada vuelven a su precio minorista o mayorista. La acción queda en la auditoría.</p>
-      <div className="mt-4 flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setABorrar(null)} disabled={busy}>Cancelar</Button><Button type="button" className="border-bad/50 bg-bad/10 text-bad" onClick={borrarLista} disabled={busy}>{busy ? 'Eliminando…' : 'Eliminar lista'}</Button></div>
-    </Modal>
+    <PopupConfirmar
+      open={aBorrar !== null}
+      onCancel={() => !busy && setABorrar(null)}
+      onConfirm={borrarLista}
+      busy={busy}
+      title={`¿Eliminar ${aBorrar?.name || 'la lista'}?`}
+      description={`Los clientes con esta lista asignada vuelven a su precio ${mayoristas ? 'minorista o mayorista' : 'de venta'}. La acción queda en la auditoría.`}
+      confirmLabel="Eliminar lista"
+      variant="danger"
+    />
   </div>
 }

@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
+import {esperarAnimaciones} from '../helpers/animaciones.js'
 const out='/Users/dario/Documents/Codex/2026-10-15/gi/outputs/QA-516-shell'
 async function preparar(browser,baseURL,{width,dark,ios}){
  const context=await browser.newContext({viewport:{width,height:900},baseURL})
@@ -17,7 +18,7 @@ async function preparar(browser,baseURL,{width,dark,ios}){
  await page.goto('/demo',{waitUntil:'domcontentloaded'})
  await expect(page.getByRole('button',{name:'Entrar como Dueño',exact:true})).toBeVisible()
  expect(await page.evaluate(async()=> (await import('/src/lib/plataforma.js')).isNativeIOS())).toBe(ios)
- if(ios)expect(await page.evaluate(async()=>{const p=await import('/src/lib/plataforma.js');return {vender:p.moduloDisponible('cargar'),inventario:p.moduloDisponible('inventario'),finanzas:p.moduloDisponible('finanzas')}})).toEqual({vender:true,inventario:false,finanzas:false})
+ if(ios)expect(await page.evaluate(async()=>{const p=await import('/src/lib/plataforma.js');return {moduloDisponible:typeof p.moduloDisponible,modulos:typeof p.MODULOS_IOS}}),'iOS ya no filtra módulos: los rigen los módulos v2').toEqual({moduloDisponible:'undefined',modulos:'undefined'})
  await page.getByRole('button',{name:'Entrar como Dueño',exact:true}).click()
  await expect(page.getByTestId('shell')).toBeVisible()
  const nav=width<1024?page.getByTestId('shell-bottom-nav'):page.getByTestId('shell-lateral').getByRole('navigation',{name:'Navegación principal',exact:true})
@@ -34,11 +35,19 @@ async function medir(page){return page.evaluate(()=>{
  return {smallTouch,overflow:document.documentElement.scrollWidth>innerWidth,header:box(innerWidth<1024?'[data-testid="shell-mobile-header"]':'div:has(> [data-testid="shell-breadcrumb"])'),productos:box('[data-testid="pos-bloque-productos"]'),foto:box('[data-testid="pos-bloque-productos"] [data-testid="foto-producto"]'),busqueda:[...document.querySelectorAll('input')].filter(el=>el.placeholder==='Buscar producto…').map(el=>({height:Math.round(el.getBoundingClientRect().height),font:getComputedStyle(el).fontSize})),cobro:box(innerWidth<768?'[data-testid="cobro-movil"]':'[data-testid="pos-cobro"]'),total:box('[data-testid="cobro-total-grande"]'),pedido:box('[data-testid="pedido-fila"]')}
 })}
 async function agregarYCobrar(page,width){
- const prod=await page.evaluate(async()=>{const s=await import('/src/lib/storage.js'),{agruparProductos}=await import('/src/utils/colores.js');const f=agruparProductos(s.getProductos().filter(p=>p.activo)).find(f=>f.items.length===1&&Number(f.items[0].stock)>=2&&/Funda|Cargador/.test(f.base));return {nombre:f.base,precio:Number(f.items[0].precioVenta)}})
+ // El ticket cobra el precio que resuelve la lista de precios demo (el mismo del
+ // mosaico), no el precioVenta base.
+ const prod=await page.evaluate(async()=>{const s=await import('/src/lib/storage.js'),{agruparProductos}=await import('/src/utils/colores.js'),{pricingDemo}=await import('/src/lib/demo/precios.js');const productos=s.getProductos();const f=agruparProductos(productos.filter(p=>p.activo)).find(f=>f.items.length===1&&Number(f.items[0].stock)>=2&&/Funda|Cargador/.test(f.base));const item=f.items[0];const resuelto=pricingDemo({productId:item.id,quantity:'1'},productos);return {nombre:f.base,precio:Number(resuelto?.unitPricePyg||item.precioVenta)}})
  await page.getByPlaceholder('Buscar producto…').fill(prod.nombre)
  await page.locator('.pos-product-card',{hasText:prod.nombre}).first().click()
  if(width<768){await page.getByTestId('pos-barra-carrito-abrir').click();await page.getByTestId('carrito-cobrar').click();await expect(page.getByTestId('cobro-movil')).toBeVisible();await expect.poll(async()=>Math.round((await page.getByTestId('cobro-movil').boundingBox()).y)).toBe(0);await expect(page.getByTestId('cobro-total-grande')).toContainText(prod.precio.toLocaleString('es-PY'))}
- else await expect(page.getByTestId('pos-cobro')).toBeVisible()
+ else {
+  // Desktop keeps checkout collapsed until the explicit Cobrar action; this
+  // mirrors the current POS flow instead of asserting an unmounted payment
+  // panel immediately after adding a product.
+  await page.getByRole('button', { name: /^Cobrar(?:\s|$)/ }).first().click()
+  await expect(page.getByTestId('pos-cobro')).toBeVisible()
+ }
  return prod
 }
 for(const width of [360,390,1440])for(const dark of [false,true])test(`#516 misma fuente web/iOS simulado ${width} ${dark?'oscuro':'claro'}`,async({browser,baseURL})=>{
@@ -47,9 +56,12 @@ for(const width of [360,390,1440])for(const dark of [false,true])test(`#516 mism
   const a=await medir(web.page),b=await medir(ios.page)
   expect(a.overflow).toBe(false);expect(b.overflow).toBe(false)
   if(width<1024){expect(a.smallTouch).toEqual([]);expect(b.smallTouch).toEqual([])}
+  // Paridad estricta: la barra «Secciones de Vender» existe también en iOS, así que
+  // cabecera, catálogo y foto coinciden en x, y, ancho y alto.
   expect(b.header,'cabecera compartida, safeareas0 en Chromium').toEqual(a.header)
-  expect(b.productos,'misma tarjeta catálogo').toEqual(a.productos)
+  expect(b.productos,'misma tarjeta catálogo (incluida la y)').toEqual(a.productos)
   expect(b.foto,'mismo icono/foto').toEqual(a.foto)
+  expect(b.productos.y,'misma y del catálogo').toBe(a.productos.y)
   const wa=await agregarYCobrar(web.page,width),ia=await agregarYCobrar(ios.page,width);expect(ia).toEqual(wa)
   const ca=await medir(web.page),cb=await medir(ios.page)
   expect(cb.cobro).toEqual(ca.cobro);expect(cb.total).toEqual(ca.total)
@@ -58,7 +70,7 @@ for(const width of [360,390,1440])for(const dark of [false,true])test(`#516 mism
   if(width===390&&dark&&process.env.MOBOS_516_SHOTS==='1'){await mkdir(out,{recursive:true});await ios.page.screenshot({path:out+'/390-oscuro-cobro-ios-simulado.png'})}
   if(width<768)for(const p of [web.page,ios.page])await p.getByRole('dialog').getByRole('button',{name:/Cerrar/}).first().click()
   for(const p of [web.page,ios.page]){await p.evaluate(()=>{history.pushState(null,'','/pedidos');dispatchEvent(new PopStateEvent('popstate'))});await expect(p.getByTestId('pedido-fila').first()).toBeVisible()}
-  const pa=await medir(web.page),pb=await medir(ios.page);expect({x:pb.pedido.x,width:pb.pedido.width,height:pb.pedido.height}).toEqual({x:pa.pedido.x,width:pa.pedido.width,height:pa.pedido.height}); // y cambia al ocultar pestañas de módulos no disponibles en iOS
+  await esperarAnimaciones(web.page);await esperarAnimaciones(ios.page);const pa=await medir(web.page),pb=await medir(ios.page);expect(pb.pedido).toEqual(pa.pedido);expect(pb.pedido.y,'misma y de la fila de pedidos').toBe(pa.pedido.y);
   expect(pa.overflow).toBe(false);expect(pb.overflow).toBe(false)
   console.log('PARIDAD516',JSON.stringify({width,dark,web:a,ios:b,cobroWeb:ca.cobro,cobroIOS:cb.cobro,pedidoWeb:pa.pedido,pedidoIOS:pb.pedido,webRequests:web.requests.length,iosRequests:ios.requests.length}))
  }finally{await web.context.close();await ios.context.close()}
@@ -115,7 +127,7 @@ test('#516 el shell móvil recupera el espacio inferior al abrir y cerrar el tec
    await expect(nav).toBeHidden()
    await expect.poll(()=>body.evaluate(el=>getComputedStyle(el).paddingBottom)).toBe('0px')
    const fontSize=await search.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
-   expect(fontSize,'los campos en iOS evitan zoom al abrir teclado').toBeGreaterThanOrEqual(ios?16:12)
+   expect(fontSize,'los campos (web móvil y app) evitan zoom al abrir teclado').toBeGreaterThanOrEqual(16)
    await search.blur()
    await expect(nav).toBeVisible()
    await expect.poll(()=>body.evaluate(el=>getComputedStyle(el).paddingBottom)).toBe('56px')
@@ -206,9 +218,11 @@ for (const width of [320, 375, 390, 430]) test(`#546 cabecera móvil ${width}px:
   await header.getByTestId('shell-equipo-online-mobile').click()
   await expect(page.getByRole('dialog', { name: 'Equipo en línea' })).toBeVisible()
 })
-async function geometria516(locator){return locator.evaluate(el=>{const r=el.getBoundingClientRect();return {x:Math.round(r.x),width:Math.round(r.width),height:Math.round(r.height)}})}
+async function geometria516(locator){await locator.page().evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>null))));return locator.evaluate(el=>{const r=el.getBoundingClientRect();return {x:Math.round(r.x),width:Math.round(r.width),height:Math.round(r.height)}})}
 async function campo516(locator,width){
  await expect(locator).toBeVisible()
+ // Medir con las animaciones de entrada terminadas: a mitad de un scale la caja da 43.99px.
+ await esperarAnimaciones(locator.page())
  const r=await locator.boundingBox();expect(r.width).toBeGreaterThanOrEqual(44);expect(r.height).toBeGreaterThanOrEqual(44)
  expect(r.x).toBeGreaterThanOrEqual(0);expect(r.x+r.width).toBeLessThanOrEqual(width+1)
  expect(await locator.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12)
@@ -252,4 +266,62 @@ for(const width of [360,390,1440])for(const dark of [false,true])test(`#516 Clie
   expect(pairs[1].config.pagina.width).toBe(pairs[0].config.pagina.width)
   console.log('PARIDAD516_CLIENTES_CONFIG',JSON.stringify({width,dark,clientes:pairs[0].clientes,config:pairs[0].config}))
  }finally{for(const f of pairs)await f.context.close()}
+})
+
+// ── Paridad iOS (app) vs web móvil en TODAS las pantallas (ios-igual-web) ───────
+// Misma fuente, mismo layout: cabecera, primer bloque, barra inferior, hoja/popup y
+// ausencia de overflow coinciden al píxel entre la web móvil y la app simulada.
+// Las únicas diferencias admitidas son las nativas (zonas seguras, bloque iPhone en
+// Mi cuenta) y las de Apple (sin alta de tienda ni planes): no se miden acá.
+async function medirPantalla516(page){
+ await esperarAnimaciones(page)
+ return page.evaluate(()=>{
+  const box=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}}
+  const visible=el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0}
+  const q=s=>[...document.querySelectorAll(s)].find(visible)||null
+  const dialogo=q('[role="dialog"]:not([hidden])')
+  const campos=[...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea')].filter(visible).map(el=>parseFloat(getComputedStyle(el).fontSize))
+  return {
+   overflow:document.documentElement.scrollWidth>innerWidth,
+   header:box(q('[data-testid="shell-mobile-header"]')),
+   nav:box(q('[data-testid="shell-bottom-nav"]')),
+   primero:box(q('.shell-body > :first-child')),
+   dialogo:box(dialogo),
+   minCampo:campos.length?Math.min(...campos):null,
+   titulo:(q('h1')||{}).textContent||null,
+  }
+ })
+}
+const PANTALLAS516=[
+ ['inicio','/resumen'],['vender','/pos'],['pedidos','/pedidos'],['clientes','/clientes'],['stock','/stock'],
+ ['finanzas','/finanzas'],['configuracion','/configuracion'],['modulos','/configuracion/modulos'],
+]
+for(const width of [360,390])test(`#paridad todas las pantallas ${width}px: web móvil = app iPhone simulada`,async({browser,baseURL})=>{
+ const web=await preparar(browser,baseURL,{width,dark:false,ios:false}),ios=await preparar(browser,baseURL,{width,dark:false,ios:true})
+ try{
+  const comparar=async(nombre)=>{
+   const a=await medirPantalla516(web.page),b=await medirPantalla516(ios.page)
+   expect(a.overflow,`${nombre}: web sin overflow`).toBe(false);expect(b.overflow,`${nombre}: iOS sin overflow`).toBe(false)
+   expect(b.header,`${nombre}: cabecera`).toEqual(a.header)
+   expect(b.nav,`${nombre}: barra inferior`).toEqual(a.nav)
+   expect(b.primero,`${nombre}: primer bloque`).toEqual(a.primero)
+   expect(b.dialogo,`${nombre}: hoja/popup`).toEqual(a.dialogo)
+   expect(b.titulo,`${nombre}: título`).toEqual(a.titulo)
+   if(a.minCampo!==null)expect(a.minCampo,`${nombre}: campos ≥16px (sin zoom de iOS) también en web`).toBeGreaterThanOrEqual(16)
+   if(b.minCampo!==null)expect(b.minCampo,`${nombre}: campos ≥16px en la app`).toBeGreaterThanOrEqual(16)
+  }
+  for(const [nombre,ruta] of PANTALLAS516){
+   for(const f of [web,ios]){await f.page.evaluate(path=>{history.pushState(null,'',path);dispatchEvent(new PopStateEvent('popstate'))},ruta);await expect.poll(()=>f.page.evaluate(()=>location.pathname),{message:`ruta ${ruta}`}).toMatch(new RegExp('^'+ruta.replace('/','\\/')));await expect(f.page.getByTestId('shell')).toBeVisible();await f.page.waitForTimeout(500)}
+   await comparar(nombre)
+  }
+  // Detalle de pedido (abrir un detalle no debe abrir el teclado).
+  for(const f of [web,ios]){await irRuta516(f.page,'/pedidos');await f.page.getByTestId('pedido-fila').first().click();await expect(f.page.getByText('Cronología',{exact:true}).first()).toBeVisible()}
+  await comparar('pedido-detalle')
+  for(const f of [web,ios])expect(await f.page.evaluate(()=>{const a=document.activeElement;return !a||a===document.body||!a.matches('input,textarea,select')}),'abrir un pedido no enfoca ningún campo').toBe(true)
+  // Popup de datos del cliente (Vender → Agregar cliente) y menú «Más».
+  for(const f of [web,ios]){await irRuta516(f.page,'/pos');await f.page.getByRole('button',{name:'Agregar cliente',exact:true}).click();await expect(f.page.getByRole('dialog')).toBeVisible()}
+  await comparar('popup-cliente')
+  for(const f of [web,ios]){await f.page.getByRole('dialog').getByRole('button',{name:/Cerrar/}).first().click();await expect(f.page.getByRole('dialog')).toHaveCount(0);await f.page.getByTestId('shell-bottom-nav').getByRole('button',{name:'Más',exact:true}).click();await expect(f.page.getByRole('dialog')).toBeVisible()}
+  await comparar('menu-mas')
+ }finally{await web.context.close();await ios.context.close()}
 })

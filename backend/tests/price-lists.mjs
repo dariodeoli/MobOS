@@ -85,7 +85,11 @@ try {
   assert.equal(sinLista.origin, 'RETAIL'); assert.equal(sinLista.unitPricePyg, 100000)
 
   // Cliente mayorista con la lista: el ítem de lista gana sobre el mayorista.
-  const cliente = await req(customers.POST, { method: 'POST', token: 'a-VENDEDOR', body: { name: 'Cliente VIP', pricingTier: 'WHOLESALE', priceListId: lista.id }, status: 201 })
+  // [PERM] El vendedor da de alta la ficha pero se ignoran tipo mayorista, lista y crédito; la fija gerencia/administración.
+  const altaVendedor = await req(customers.POST, { method: 'POST', token: 'a-VENDEDOR', body: { name: 'Cliente de mostrador', pricingTier: 'WHOLESALE', priceListId: lista.id, creditLimitPyg: 9000000, creditDays: 30, creditTolerancePct: 30 }, status: 201 })
+  assert.equal(altaVendedor.pricingTier, 'RETAIL'); assert.equal(altaVendedor.priceListId ?? null, null)
+  assert.ok(!altaVendedor.creditLimitPyg); assert.ok(!altaVendedor.creditDays)
+  const cliente = await req(customers.POST, { method: 'POST', body: { name: 'Cliente VIP', pricingTier: 'WHOLESALE', priceListId: lista.id }, status: 201 })
   assert.equal(cliente.priceListId, lista.id)
   // La administración no expone listas a vendedor; el precio del cliente se
   // resuelve por /api/pricing (con su lista asignada).
@@ -147,6 +151,27 @@ try {
   await prisma.product.update({ where: { id: 'a' }, data: { pricePyg: -1 } })
   await req(order.POST, { method: 'POST', token: 'a-VENDEDOR', url: 'http://localhost/api/orders', body: { orderNumber: 'PL-PRICING-400', items: [{ productId: 'a', description: 'Audio', quantity: 1, unitPricePyg: 10000 }] }, status: 400 })
   await prisma.product.update({ where: { id: 'a' }, data: { pricePyg: 100000 } })
+
+  // Baja lógica con carrera de versión: una edición de ítems y la baja deben
+  // avanzar updatedAt incluso con el mismo reloj. Un PATCH basado en la vista
+  // previa antigua se rechaza y no puede reactivar ni modificar la lista.
+  const deleteRace = await req(lists.POST, { method: 'POST', body: { name: 'Lista carrera baja', items: [{ scope: 'PRODUCT', productId: 'a', unitPricePyg: 91000 }] }, status: 201 })
+  const deleteRaceBefore = await req(listById.GET, { ctx: { params: { id: deleteRace.id } } })
+  const oldVersion = deleteRaceBefore.updatedAt
+  const realDateNow = Date.now; Date.now = () => 1735689600000
+  try {
+    await req(listById.PATCH, { method: 'PATCH', ctx: { params: { id: deleteRace.id } }, body: { replaceItems: true, items: [{ scope: 'PRODUCT', productId: 'a', unitPricePyg: 92000 }] } })
+    const changed = await req(listById.GET, { ctx: { params: { id: deleteRace.id } } })
+    assert.notEqual(changed.updatedAt, oldVersion)
+    await req(listById.DELETE, { method: 'DELETE', ctx: { params: { id: deleteRace.id } } })
+    const stale = await req(listById.PATCH, { method: 'PATCH', ctx: { params: { id: deleteRace.id } }, body: { replaceItems: true, items: [{ scope: 'PRODUCT', productId: 'a', unitPricePyg: 93000 }], _expectedUpdatedAt: oldVersion }, status: 409 })
+    assert.match(stale.error || stale.message || '', /cambió|vista previa/i)
+    const deleted = await prisma.priceList.findUnique({ where: { id: deleteRace.id }, include: { items: { include: { tiers: true } } } })
+    assert.equal(deleted.isActive, false)
+    assert.equal(deleted.items[0].unitPricePyg, 92000n)
+    assert.equal(await prisma.auditLog.count({ where: { tenantId: 'a', entity: 'PriceList', entityId: deleteRace.id, action: 'PRICE_LIST_DEACTIVATED' } }), 1)
+    checks += 4
+  } finally { Date.now = realDateNow }
 
   // Lista inactiva: se ignora en la resolución y no se puede asignar.
   await req(listById.DELETE, { method: 'DELETE', ctx: { params: { id: lista.id } } })

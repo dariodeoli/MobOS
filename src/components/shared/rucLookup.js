@@ -1,4 +1,12 @@
 import { digitoVerificadorRuc } from '../../lib/demoRuc.js'
+import { nombreDesdeRuc } from '../../lib/nombreDesdeRuc.js'
+
+// Suma a la consulta admitida el nombre ya resuelto por la regla única
+// (nombreDesdeRuc): tipo, nombres, apellidos, nombreCompleto y razonSocial.
+// nameOfficial/name quedan exactos: son el dato fiscal.
+export function conNombreDesdeRuc(datos) {
+  return datos ? { ...datos, ...nombreDesdeRuc(datos) } : datos
+}
 
 // A DV is explicit only after a hyphen; the ninth digit is still part of the base.
 export function formatRucInput(value) {
@@ -27,10 +35,15 @@ export function admitRucResponse(payload, identity, demo = false) {
   } else if (payload.reviewRequired !== true || payload.source?.provider !== 'OwnData'
     || payload.query?.normalized !== identity.query || payload.query?.fullRuc !== identity.fullRuc
     || result.ruc !== identity.base || result.dv !== identity.dv
-    || typeof result.equivalenceRaw !== 'string' || typeof result.stateRaw !== 'string'
+    || ('equivalenceRaw' in result && typeof result.equivalenceRaw !== 'string')
+    || ('sourcePartition' in result && (!Number.isInteger(result.sourcePartition) || result.sourcePartition < 0 || result.sourcePartition > 9))
     || result.simulado === true) return null
   // Compatibility name is an exact alias, never a display-name transformation.
-  return { ...result, name: nameOfficial, nameOfficial }
+  return { name: nameOfficial, nameOfficial, ruc: result.ruc, dv: result.dv, fullRuc: result.fullRuc,
+    ...(typeof result.equivalenceRaw === 'string' ? { equivalenceRaw: result.equivalenceRaw } : {}),
+    ...(typeof result.sourcePartition === 'number' ? { sourcePartition: result.sourcePartition } : {}),
+    ...(demo ? { simulado: true } : {}),
+  }
 }
 
 // Cancellation is best-effort; generation and scope identity remain authoritative.

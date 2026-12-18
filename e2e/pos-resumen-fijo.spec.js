@@ -1,17 +1,9 @@
-// El resumen de compra del POS tiene que quedar a la vista mientras
-// se desliza la pantalla: columna lateral fija en desktop/notebook y barra
-// compacta fija bajo el encabezado en pantallas angostas.
-//
-// El umbral es 1024px (lg). Antes era 1200px: en notebooks de 1152px el
-// resumen caía debajo del formulario y se iba con el scroll.
-
+// Rediseño del POS (docs/pos-rediseno), con la decisión de Dario del 22-10-2026:
+// sin scroll interno; se desplaza la página, el ticket queda pegado (sticky) y el
+// total y Cobrar siguen a la vista. Móvil conserva su barra fija.
 import { test, expect } from '@playwright/test'
 import { SEED } from './helpers/seed-data.js'
-
-// Desde lg el shell no tiene barra superior (la navegación es lateral): la
-// columna pegada solo tiene que quedar dentro de la pantalla.
-const ALTO_ENCABEZADO = 0
-const MARGEN_SUPERIOR_MAX = 180
+import { ensureCobro } from './helpers/ensure-cobro.js'
 
 async function agregarProducto(page) {
   await page.goto('/pos')
@@ -44,7 +36,7 @@ function medicion(page) {
       scrollY: Math.round(window.scrollY),
       caja: datos('resumen-compra'),
       columna: datos('resumen-columna'),
-      // La columna carrito + cobro es la que queda fija; el resumen del día vive en
+      // La columna carrito + cobro crece con el documento; el resumen del día vive en
       // un desplegable ("Detalles de la venta y del día").
       carrito: datos('pos-bloque-carrito'),
       columna_venta: datos('pos-columna-venta'),
@@ -57,75 +49,35 @@ function medicion(page) {
   })
 }
 
-// Intenta deslizar la ventana: la columna debe quedar en el mismo lugar (fija).
-async function esperarFija(page, top = 700) {
-  const antes = (await medicion(page)).columna_venta
-  await page.evaluate(y => window.scrollTo(0, y), top)
-  const despues = await medicion(page)
-  expect(['sticky', 'static', 'relative']).toContain(despues.columna_venta.position)
-  expect(despues.scrollY, 'POS de una pantalla: la página no se desplaza, las listas sí').toBe(0)
-  expect(despues.columna_venta.y, 'la columna no se mueve al deslizar').toBe(antes.y)
-  return despues
-}
-
-async function esperarArriba(page, clave) {
-  await expect
-    .poll(
-      async () => {
-        const el = (await medicion(page))[clave]
-        if (!el || el.display === 'none') return `${clave} no visible`
-        if (el.y < ALTO_ENCABEZADO) return `${clave} queda debajo del encabezado (y=${el.y})`
-        if (el.y > MARGEN_SUPERIOR_MAX) return `${clave} se fue de vista (y=${el.y})`
-        return 'arriba'
-      },
-      { timeout: 5000 },
-    )
-    .toBe('arriba')
-}
-
-test.describe('desktop', () => {
-  test.use({ viewport: { width: 1440, height: 900 } })
-
-  test('la columna lateral se mantiene fija al deslizar', async ({ page }) => {
-    await agregarProducto(page)
-
-    const primera = await medicion(page)
-    // POS de una sola pantalla: la grilla mide el alto de la ventana y se
-    // desplazan las listas por dentro, así que la columna queda fija sea por
-    // `sticky` o porque la página no se mueve.
-    await esperarFija(page)
-    await esperarArriba(page, 'columna_venta')
-    expect(primera.accion?.display, 'la barra de acción está oculta en pantallas anchas').toBe('none')
-
-    const segunda = await esperarFija(page)
-    await esperarArriba(page, 'columna_venta')
-    // Ya pegada al borde superior, seguir deslizando no lo mueve.
-    const tercera = await esperarFija(page, 1000)
-    expect(tercera.columna_venta.y).toBe(segunda.columna_venta.y)
+for (const [vista, width, height] of [['desktop', 1440, 900], ['notebook 1152', 1152, 800]]) {
+  test.describe(vista, () => {
+    test.use({ viewport: { width, height } })
+    test('scroll de página: el ticket queda pegado y el total y Cobrar alcanzables', async ({ page }) => {
+      await agregarProducto(page)
+      const antes = await medicion(page)
+      await page.evaluate(() => window.scrollTo(0, 700))
+      const despues = await medicion(page)
+      // Decisión de Dario (22-10): sin scroll interno; se desplaza la PÁGINA y el ticket
+      // (sticky) acompaña al catálogo: nunca sale de la pantalla.
+      expect(despues.columna_venta.position, 'el ticket es sticky').toBe('sticky')
+      expect(despues.columna_venta.y, 'el ticket sigue a la vista').toBeLessThan(height)
+      expect(despues.columna_venta.bottom, 'el ticket sigue a la vista').toBeGreaterThan(0)
+      expect(antes.carrito.height).toBeGreaterThan(0)
+      await page.getByTestId('carrito-total').scrollIntoViewIfNeeded()
+      await expect(page.getByTestId('carrito-total')).toBeInViewport()
+      await expect(page.getByTestId('carrito-total')).toContainText('Gs 45.000')
+      await ensureCobro(page)
+      const confirmar = page.getByTestId('pos-cobro').locator('button[type="submit"]').first()
+      await expect(async () => {
+        await confirmar.scrollIntoViewIfNeeded()
+        await expect(confirmar).toBeInViewport()
+        await expect(confirmar).toBeEnabled()
+      }).toPass({ timeout: 5000 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await expect(page.getByTestId('pos-barra-accion')).toBeHidden()
+    })
   })
-})
-
-test.describe('notebook 1152', () => {
-  test.use({ viewport: { width: 1152, height: 800 } })
-
-  test('debajo de 1200px el resumen sigue fijo en su columna', async ({ page }) => {
-    await agregarProducto(page)
-
-    const primera = await medicion(page)
-    // POS de una sola pantalla: la grilla mide el alto de la ventana y se
-    // desplazan las listas por dentro, así que la columna queda fija sea por
-    // `sticky` o porque la página no se mueve.
-    await esperarFija(page)
-    await esperarArriba(page, 'columna_venta')
-    expect(primera.accion?.display, 'la barra de acción está oculta en pantallas anchas').toBe('none')
-
-    const segunda = await esperarFija(page)
-    await esperarArriba(page, 'columna_venta')
-    // Ya pegada al borde superior, seguir deslizando no lo mueve.
-    const tercera = await esperarFija(page, 1000)
-    expect(tercera.columna_venta.y).toBe(segunda.columna_venta.y)
-  })
-})
+}
 
 test.describe('phone 390', () => {
   test.use({ viewport: { width: 390, height: 844 } })
@@ -137,7 +89,7 @@ test.describe('phone 390', () => {
     const primera = await medicion(page)
     expect(primera.barra_carrito, 'la barra del carrito existe en el celular').not.toBeNull()
     expect(primera.barra_carrito.position).toBe('fixed')
-    expect(primera.barra_carrito.texto).toContain('Carrito')
+    expect(primera.barra_carrito.texto).toContain('Ver venta')
     expect(primera.barra_carrito.texto).toContain('Gs 45.000')
     await expect(page.getByTestId('pos-barra-carrito-abrir')).toBeVisible()
 

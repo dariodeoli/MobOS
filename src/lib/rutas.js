@@ -39,12 +39,19 @@ export const RUTA_DE_VISTA = {
   analisis: '/analisis',
   finanzas: '/finanzas',
   equipo: '/configuracion',
+  // Asistencia: mi jornada (todo el equipo) y el tablero del dueño.
+  jornada: '/jornada',
+  asistencia: '/asistencia',
   'mi-cuenta': '/mi-cuenta',
   celulares: '/celulares',
   comparador: '/comparador',
   // #303: administración de la lista por modelo y las fotos del comparador.
   'centro-control': '/centro-control',
 }
+
+// Páginas internas fuera del panel (no son una vista del nav): solo dueño.
+// /biblioteca = catálogo de objetos compartidos (docs/PLANTILLA-OBJETOS.md).
+export const RUTAS_INTERNAS = { biblioteca: '/biblioteca' }
 
 // URL canónica de una vista; null si el id no existe.
 export function rutaDeVista(id) {
@@ -104,6 +111,8 @@ export const DESTINO_LEGADO = {
   equipo: '/configuracion',
   config: '/configuracion',
   configuracion: '/configuracion',
+  jornada: '/jornada',
+  asistencia: '/asistencia',
   // #253: Mi cuenta es personal y su URL canónica es /mi-cuenta (el dueño la
   // sigue viendo como pestaña de Configuración).
   'mi-cuenta': '/mi-cuenta',

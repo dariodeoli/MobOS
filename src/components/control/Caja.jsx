@@ -6,23 +6,8 @@ import { formatGs, formatGsInput, errorMonto, parseGsInput } from '@/utils/moned
 import { getDemoCash, getDemoCashExpectedByCurrency, openDemoCash, closeDemoCash } from '@/lib/demoCash'
 import { listVentas } from '@/lib/storage'
 import { fechaHora } from '@/utils/fecha'
-import {
-  Aviso,
-  Badge,
-  Button,
-  Card,
-  FormField,
-  Input,
-  Label,
-  Modal,
-  Money,
-  MoneyInput,
-  Select,
-  Skeleton,
-  Stat,
-  Textarea,
-} from '@/components/ui'
-import VentanaDetalle from '@/components/shared/VentanaDetalle'
+import { Aviso, Badge, Button, Card, FormField, Input, Label, Money, MoneyInput, Select, Skeleton, Stat, Textarea } from '@/components/ui'
+import Popup from '@/components/shared/Popup'
 import NumericKeypad from '@/components/shared/NumericKeypad'
 import AuditoriaMedios from './AuditoriaMedios'
 import AuditoriaEfectivo from './AuditoriaEfectivo'
@@ -37,6 +22,7 @@ import {
 } from '@/lib/cajaConteo'
 import AttachmentList from '@/components/shared/AttachmentList'
 import Cronologia from '@/components/shared/Cronologia'
+import { historialCajaDeSesion } from '@/lib/demoHistoria'
 import Icon from '@/components/shared/Icon'
 import ReportePreview from '@/components/shared/ReportePreview'
 import { buildCierreCajaHtml } from '@/components/shared/OrderReceipt'
@@ -50,6 +36,8 @@ import ListaDensa from '@/components/shared/ListaDensa'
 import { usePaginaLista } from '@/components/shared/usePaginaLista'
 import StatusChip from '@/components/shared/StatusChip'
 import StatGrid from '@/components/shared/StatGrid'
+import '@/components/ventas/ventasF3.css'
+import '@/components/shared/gestionProfundo.css'
 import { temaV2Activo } from '@/lib/temaV2'
 import { cn } from '@/lib/utils'
 import { GRILLA_DOS_COLUMNAS, PIE_ACCIONES_REVERSO } from '@/components/shared/formulario'
@@ -508,7 +496,9 @@ export default function Caja() {
     try {
       const url = `/api/finance${sucursal?.id ? `?branchId=${encodeURIComponent(sucursal.id)}` : ''}`
       // Repuesto del taller: deuda total (sin monto a mano) y egreso opcional.
-      const cuerpo = proveedorAccion.tipo === 'pagar-taller'
+      const cuerpo = proveedorAccion.tipo === 'asignar-cuenta'
+        ? { action: 'supplyPaymentAccount', purchaseId: proveedorAccion.fila.id, accountId: proveedorCuenta }
+        : proveedorAccion.tipo === 'pagar-taller'
         ? { action: 'workshopPartPayment', id: proveedorAccion.fila.id, ...(proveedorCuenta ? { accountId: proveedorCuenta } : {}) }
         : {
           action: proveedorAccion.tipo === 'pagar' ? 'supplierPayment' : 'supplierConsumption',
@@ -774,7 +764,7 @@ export default function Caja() {
     </span>
   )
   return (
-    <div className="finanzas-tactil space-y-3">
+    <div className="gp ventas-f3 finanzas-tactil space-y-3" data-testid="caja-pagina">
       {error && (
         <Aviso tono="error" className="p-3">
           {error}
@@ -838,6 +828,97 @@ export default function Caja() {
           </>
         )}
       </StatGrid>
+      <div className="gp-dos">
+      <div className="gp-principal">
+      {!abierta ? (
+        <Card>
+          <h3 className="font-bold">Abrir caja</h3>
+          <p className="mt-1 text-sm text-mute">
+            Registrá el fondo inicial de tu turno en esta sucursal. Cada persona maneja su propia
+            caja.
+          </p>
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div>
+              <Label htmlFor="opening">Fondo inicial (Gs)</Label>
+              <MoneyInput
+                id="opening"
+                value={opening}
+                onValueChange={setOpening}
+                placeholder="500.000"
+              />
+            </div>
+            <div>
+              <Label htmlFor="opening-notes">Nota</Label>
+              <Input
+                id="opening-notes"
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+                placeholder="Turno mañana"
+              />
+            </div>
+          </div>
+          <Button className="mt-5" onClick={abrir} disabled={saving}>
+            Abrir caja
+          </Button>
+        </Card>
+      ) : (
+        <Card className="space-y-4" data-testid="cierre-caja-tarjeta">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <h3 className="min-w-0 font-bold">Cerrar caja</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              {esDemo && cash?.id && (
+                <Button type="button" variant="outline" data-testid="caja-cronologia-demo" onClick={() => setCronologia(true)}>
+                  Cronología de la sesión
+                </Button>
+              )}
+              <Button type="button" onClick={() => { setError(''); setConteoOpen(true) }}>
+                Contar y cerrar
+              </Button>
+            </div>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-mute">
+              El cierre es guiado: contá el efectivo —total rápido o por denominación—, compará
+              con el esperado y confirmá. Los dólares se cuentan aparte; no incluyas transferencias ni tarjetas.
+            </p>
+            <p className="mt-2 text-xs text-mute">
+              Abierto {fechaHora(turno?.openedAt)} · esperado{' '}
+              <b className="text-fore">
+                <Money value={expected} />
+              </b>
+            </p>
+          </div>
+        </Card>
+      )}
+      {otrosTurnos.length > 0 && (
+        <Card>
+          <h3 className="font-bold">Turnos abiertos en la sucursal</h3>
+          <p className="mt-1 text-sm text-mute">
+            Cada persona maneja su propio turno. Solo administración o gerencia pueden cerrar el
+            turno de otra persona.
+          </p>
+          <div className="mt-4 space-y-2">
+            {otrosTurnos.map(shift => (
+              <article
+                key={shift.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-600 p-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">{shift.openedByName || 'Otra persona'}</p>
+                  <p className="mt-0.5 text-xs text-mute">
+                    Abierto {fechaHora(shift.openedAt)} · Fondo <Money value={shift.openingPyg} />
+                  </p>
+                </div>
+                {puedeCerrarAjenos && (
+                  <Button variant="outline" onClick={() => abrirCierreAjeno(shift)}>
+                    Cerrar turno
+                  </Button>
+                )}
+              </article>
+            ))}
+          </div>
+        </Card>
+      )}
       {proveedores && (
         <Card className="space-y-3" data-testid="proveedores-repuestos">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -898,6 +979,32 @@ export default function Caja() {
               )}
             />
           )}
+          {finance?.supplyPaymentsNoAccount?.rows?.length > 0 && (
+            <div className="mt-4 space-y-2 border-t border-ink-600 pt-4" data-testid="pagos-sin-cuenta">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold">Pagos a proveedor sin cuenta</h4>
+                  <p className="mt-0.5 text-xs text-mute">Compras que el encargado marcó «ya pagadas» sin elegir cuenta. Asigná la cuenta de la que salió la plata: la salida de caja se registra una sola vez.</p>
+                </div>
+                <div className="text-right">
+                  <Label>Sin cuenta</Label>
+                  <strong className="tabular-nums text-warn" data-testid="pagos-sin-cuenta-total"><Money value={finance.supplyPaymentsNoAccount.totalPyg} /></strong>
+                </div>
+              </div>
+              <ul className="space-y-1.5">
+                {finance.supplyPaymentsNoAccount.rows.map(fila => (
+                  <li key={fila.id} data-testid={`pago-sin-cuenta-${fila.id}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-ink-600 px-3 py-2">
+                    <div className="min-w-0 flex-1 basis-48">
+                      <p className={cn(CELDA_IDENTIDAD, 'max-w-full')}>{fila.supplierName || 'Proveedor'}</p>
+                      <p className="text-xs text-mute">Compra {fila.code}{fila.paidAt ? ` · marcada pagada ${new Date(fila.paidAt).toLocaleDateString('es-PY')}` : ''}</p>
+                    </div>
+                    <strong className="tabular-nums"><Money value={fila.amountPyg} /></strong>
+                    <Button type="button" variant="outline" className="min-h-11" data-testid="pago-sin-cuenta-asignar" onClick={() => { setProveedorError(''); setProveedorCuenta(''); setProveedorAccion({ tipo: 'asignar-cuenta', fila }) }}>Asignar cuenta</Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {taller && taller.rows.length > 0 && (
             <div className="mt-4 space-y-3 border-t border-ink-600 pt-4" data-testid="taller-repuestos">
               <div className="flex flex-wrap items-end justify-between gap-3">
@@ -946,59 +1053,8 @@ export default function Caja() {
           )}
         </Card>
       )}
-      {!abierta ? (
-        <Card>
-          <h3 className="font-bold">Abrir caja</h3>
-          <p className="mt-1 text-sm text-mute">
-            Registrá el fondo inicial de tu turno en esta sucursal. Cada persona maneja su propia
-            caja.
-          </p>
-          <div className="mt-5 grid gap-4 md:grid-cols-2">
-            <div>
-              <Label htmlFor="opening">Fondo inicial (Gs)</Label>
-              <MoneyInput
-                id="opening"
-                value={opening}
-                onValueChange={setOpening}
-                placeholder="500.000"
-              />
-            </div>
-            <div>
-              <Label htmlFor="opening-notes">Nota</Label>
-              <Input
-                id="opening-notes"
-                value={notes}
-                onChange={e => setNotes(e.target.value)}
-                placeholder="Turno mañana"
-              />
-            </div>
-          </div>
-          <Button className="mt-5" onClick={abrir} disabled={saving}>
-            Abrir caja
-          </Button>
-        </Card>
-      ) : (
-        <Card className="space-y-4" data-testid="cierre-caja-tarjeta">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="font-bold">Cerrar caja</h3>
-              <p className="mt-1 text-sm text-mute">
-                El cierre es guiado: contá el efectivo —total rápido o por denominación—, compará
-                con el esperado y confirmá. Los dólares se cuentan aparte; no incluyas transferencias ni tarjetas.
-              </p>
-              <p className="mt-2 text-xs text-mute">
-                Abierto {fechaHora(turno?.openedAt)} · esperado{' '}
-                <b className="text-fore">
-                  <Money value={expected} />
-                </b>
-              </p>
-            </div>
-            <Button type="button" onClick={() => { setError(''); setConteoOpen(true) }}>
-              Contar y cerrar
-            </Button>
-          </div>
-        </Card>
-      )}
+      </div>
+      <aside className="gp-lateral" aria-label="Conciliación y respaldo del turno">
       {puedeConciliar && (
         <Card className="space-y-3" data-testid="conciliacion-bancaria">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1021,7 +1077,48 @@ export default function Caja() {
           </div>
         </Card>
       )}
-      <VentanaDetalle open={bancoOpen} onClose={() => setBancoOpen(false)} title="Conciliación bancaria" size="lg">
+      {!esDemo && cash?.id && (
+        <Card className="space-y-3">
+          <AttachmentList
+            entity="CASH_SESSION"
+            entityId={cash.id}
+            puedeSubir={turno?.status === 'CLOSED'}
+            titulo="Foto del arqueo"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 w-full px-3 text-xs md:h-11 lg:h-9 lg:min-h-0"
+            disabled={exportando}
+            onClick={exportarMovimientos}
+          >
+            <Icon name="download" className="h-4 w-4" />
+            Exportar CSV
+          </Button>
+          {turno?.status === 'CLOSED' && (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={abrirCierre}
+            >
+              <Icon name="printer" className="h-4 w-4" />
+              Imprimir cierre
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            onClick={() => setCronologia(true)}
+          >
+            Cronología de la sesión
+          </Button>
+        </Card>
+      )}
+      </aside>
+      </div>
+      <Popup open={bancoOpen} onClose={() => setBancoOpen(false)} title="Conciliación bancaria" tamano="lg">
         <div className="space-y-4">
               <div>
                 <Label htmlFor="extracto-csv">Extracto (CSV)</Label>
@@ -1151,76 +1248,8 @@ export default function Caja() {
                 </div>
               )}
             </div>
-      </VentanaDetalle>
-      {otrosTurnos.length > 0 && (
-        <Card>
-          <h3 className="font-bold">Turnos abiertos en la sucursal</h3>
-          <p className="mt-1 text-sm text-mute">
-            Cada persona maneja su propio turno. Solo administración o gerencia pueden cerrar el
-            turno de otra persona.
-          </p>
-          <div className="mt-4 space-y-2">
-            {otrosTurnos.map(shift => (
-              <article
-                key={shift.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-600 p-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold">{shift.openedByName || 'Otra persona'}</p>
-                  <p className="mt-0.5 text-xs text-mute">
-                    Abierto {fechaHora(shift.openedAt)} · Fondo <Money value={shift.openingPyg} />
-                  </p>
-                </div>
-                {puedeCerrarAjenos && (
-                  <Button variant="outline" onClick={() => abrirCierreAjeno(shift)}>
-                    Cerrar turno
-                  </Button>
-                )}
-              </article>
-            ))}
-          </div>
-        </Card>
-      )}
-      {!esDemo && cash?.id && (
-        <Card className="space-y-3">
-          <AttachmentList
-            entity="CASH_SESSION"
-            entityId={cash.id}
-            puedeSubir={turno?.status === 'CLOSED'}
-            titulo="Foto del arqueo"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 w-full px-3 text-xs md:h-11 lg:h-9 lg:min-h-0"
-            disabled={exportando}
-            onClick={exportarMovimientos}
-          >
-            <Icon name="download" className="h-4 w-4" />
-            Exportar CSV
-          </Button>
-          {turno?.status === 'CLOSED' && (
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={abrirCierre}
-            >
-              <Icon name="printer" className="h-4 w-4" />
-              Imprimir cierre
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full"
-            onClick={() => setCronologia(true)}
-          >
-            Cronología de la sesión
-          </Button>
-        </Card>
-      )}
-      <VentanaDetalle
+      </Popup>
+      <Popup
         open={conteoOpen}
         onClose={() => !saving && setConteoOpen(false)}
         title="Cerrar caja"
@@ -1241,7 +1270,7 @@ export default function Caja() {
         {expectedUsd !== 0 && (
           <div className="mt-4">
             <Label htmlFor="counted-usd">Dólares contados (US$)</Label>
-            <Input id="counted-usd" inputMode="decimal" value={contadoUsd} onChange={e => setContadoUsd(e.target.value)} placeholder={`Esperado US$ ${formatoUsd(expectedUsd)}`} />
+            <MoneyInput id="counted-usd" currency="USD" value={contadoUsd} onValueChange={setContadoUsd} placeholder={`Esperado ${formatoUsd(expectedUsd)}`} />
           </div>
         )}
         <div className="mt-4">
@@ -1258,17 +1287,19 @@ export default function Caja() {
             {error}
           </Aviso>
         )}
-        <Button
-          type="button"
-          variant="success"
-          className="mt-4 w-full"
-          onClick={cerrar}
-          disabled={saving || !resumen.hayConteo}
-        >
-          {saving ? 'Cerrando…' : <>Cerrar caja · <Money value={contado} /></>}
-        </Button>
-      </VentanaDetalle>
-      <VentanaDetalle
+        <div className={cn(PIE_ACCIONES_REVERSO, 'mt-3')}>
+          <Button type="button" variant="ghost" onClick={() => setConteoOpen(false)} disabled={saving}>Cancelar</Button>
+          <Button
+            type="button"
+            variant="success"
+            onClick={cerrar}
+            disabled={saving || !resumen.hayConteo}
+          >
+            {saving ? 'Cerrando…' : <>Cerrar caja · <Money value={contado} /></>}
+          </Button>
+        </div>
+      </Popup>
+      <Popup
         open={Boolean(turnoAjeno)}
         onClose={() => !saving && setTurnoAjeno(null)}
         title={`Cerrar turno de ${turnoAjeno?.openedByName || 'otra persona'}`}
@@ -1324,8 +1355,8 @@ export default function Caja() {
             Cerrar turno · <Money value={contadoAjenoTotal} />
           </Button>
         </div>
-      </VentanaDetalle>
-      <Modal
+      </Popup>
+      <Popup
         open={cronologia}
         onClose={() => setCronologia(false)}
         title="Cronología de la sesión de caja"
@@ -1333,13 +1364,14 @@ export default function Caja() {
         {cash?.id && (
           <Cronologia
             endpoint={`/api/cash/sessions/${cash.id}/history`}
+            eventos={esDemo ? historialCajaDeSesion(cash.id, { esHoy: cash.status === 'OPEN' }) : null}
             active={cronologia}
             vacio="Sin actividad"
             descripcionVacio="La apertura, los movimientos, el cierre y el arqueo de esta sesión aparecerán acá."
           />
         )}
-      </Modal>
-      <VentanaDetalle open={proveedorOpen} onClose={() => !proveedorBusy && setProveedorOpen(false)} title="Registrar compra de repuestos">
+      </Popup>
+      <Popup open={proveedorOpen} onClose={() => !proveedorBusy && setProveedorOpen(false)} title="Registrar compra de repuestos">
         <form onSubmit={registrarCompraProveedor} className="space-y-3">
           <FormField label="Proveedor" htmlFor="prov-proveedor">
             <Input id="prov-proveedor" required maxLength={200} value={proveedorForm.supplierName} onChange={evento => setProveedorForm(actual => ({ ...actual, supplierName: evento.target.value }))} placeholder="Ej.: Depósito 2" />
@@ -1379,26 +1411,28 @@ export default function Caja() {
             <Button type="submit" disabled={proveedorBusy || !proveedorForm.supplierName.trim() || !proveedorForm.concept.trim() || !proveedorForm.amountPyg || (proveedorForm.condition === 'CREDITO' && !proveedorForm.dueAt)}>{proveedorBusy ? 'Guardando…' : 'Registrar compra'}</Button>
           </div>
         </form>
-      </VentanaDetalle>
-      <VentanaDetalle open={Boolean(proveedorAccion)} onClose={() => !proveedorBusy && setProveedorAccion(null)} title={proveedorAccion?.tipo === 'pagar-taller' ? 'Pagar repuesto del taller' : proveedorAccion?.tipo === 'pagar' ? 'Pagar al proveedor' : 'Registrar consumo'}>
+      </Popup>
+      <Popup open={Boolean(proveedorAccion)} onClose={() => !proveedorBusy && setProveedorAccion(null)} title={proveedorAccion?.tipo === 'asignar-cuenta' ? 'Asignar cuenta al pago' : proveedorAccion?.tipo === 'pagar-taller' ? 'Pagar repuesto del taller' : proveedorAccion?.tipo === 'pagar' ? 'Pagar al proveedor' : 'Registrar consumo'}>
         <form onSubmit={confirmarAccionProveedor} className="space-y-3">
           <p className="text-sm text-mute">
-            {proveedorAccion?.tipo === 'pagar-taller'
+            {proveedorAccion?.tipo === 'asignar-cuenta'
+              ? <>{proveedorAccion?.fila.supplierName} · compra {proveedorAccion?.fila.code}. Pago de <b className="text-fore">{formatGs(proveedorAccion?.fila.amountPyg || 0)}</b> marcado sin cuenta.</>
+              : proveedorAccion?.tipo === 'pagar-taller'
               ? <>{proveedorAccion?.fila.name} · {proveedorAccion?.fila.code}. Deuda <b className="text-fore">{formatGs(proveedorAccion?.fila.deudaPyg || 0)}</b> (pago total).</>
               : <>{proveedorAccion?.fila.supplierName} · {proveedorAccion?.fila.concept}.{' '}
                 {proveedorAccion?.tipo === 'pagar'
                   ? `Pendiente ${formatGs(proveedorAccion?.fila.pendientePyg || 0)}.`
                   : `En depósito ${formatGs(proveedorAccion?.fila.depositoPyg || 0)}: lo consumido pasa a pagarse.`}</>}
           </p>
-          {proveedorAccion?.tipo !== 'pagar-taller' && (
+          {proveedorAccion?.tipo !== 'pagar-taller' && proveedorAccion?.tipo !== 'asignar-cuenta' && (
             <FormField label="Monto (Gs)" htmlFor="prov-accion-monto">
               <MoneyInput id="prov-accion-monto" value={proveedorMonto} onValueChange={setProveedorMonto} placeholder="0" />
             </FormField>
           )}
           {proveedorAccion?.tipo !== 'consumir' && (
-            <FormField label="Cuenta de salida (opcional)" htmlFor="prov-accion-cuenta">
+            <FormField label={proveedorAccion?.tipo === 'asignar-cuenta' ? 'Cuenta de salida' : 'Cuenta de salida (opcional)'} htmlFor="prov-accion-cuenta">
               <Select id="prov-accion-cuenta" value={proveedorCuenta} onChange={evento => setProveedorCuenta(evento.target.value)}>
-                <option value="">Solo registrar el pago</option>
+                <option value="">{proveedorAccion?.tipo === 'asignar-cuenta' ? 'Elegí la cuenta…' : 'Solo registrar el pago'}</option>
                 {(finance?.accounts || []).map(cuenta => <option key={cuenta.id} value={cuenta.id}>{cuenta.name} · {cuenta.currency}</option>)}
               </Select>
             </FormField>
@@ -1406,10 +1440,10 @@ export default function Caja() {
           {proveedorError && <Aviso tono="error">{proveedorError}</Aviso>}
           <div className={PIE_ACCIONES_REVERSO}>
             <Button type="button" variant="ghost" disabled={proveedorBusy} onClick={() => setProveedorAccion(null)}>Cancelar</Button>
-            <Button type="submit" disabled={proveedorBusy || (proveedorAccion?.tipo !== 'pagar-taller' && !proveedorMonto)}>{proveedorBusy ? 'Guardando…' : proveedorAccion?.tipo === 'consumir' ? 'Registrar consumo' : 'Registrar pago'}</Button>
+            <Button type="submit" disabled={proveedorBusy || (proveedorAccion?.tipo === 'asignar-cuenta' ? !proveedorCuenta : proveedorAccion?.tipo !== 'pagar-taller' && !proveedorMonto)}>{proveedorBusy ? 'Guardando…' : proveedorAccion?.tipo === 'consumir' ? 'Registrar consumo' : proveedorAccion?.tipo === 'asignar-cuenta' ? 'Asignar cuenta' : 'Registrar pago'}</Button>
           </div>
         </form>
-      </VentanaDetalle>
+      </Popup>
       <ReportePreview
         open={reporteOpen}
         onClose={() => setReporteOpen(false)}

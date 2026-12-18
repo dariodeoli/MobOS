@@ -3,13 +3,20 @@ import bcrypt from 'bcryptjs'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { prisma } from './prisma'
 import { pinValido } from './pin'
-import { COOKIE_COMPANY, COOKIE_SELLER, readCookie, sameOrigin } from './google-oauth'
+import { COOKIE_COMPANY, COOKIE_SELLER, readCookie, sameOrigin, sameOriginForMcp, isMcpIssuerRequest } from './google-oauth'
 import { accountForTenantPassword, hasActiveMembership } from './membership'
 
-const MAX_FAILED_ATTEMPTS = 5
-const LOCKOUT_MINUTES = 15
+export const MAX_FAILED_ATTEMPTS = 5
+export const LOCKOUT_MINUTES = 15
 const SESSION_DAYS = 7
 const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000
+
+// El PIN no puede recuperar ni sustituir el permiso de empresa.
+export class CompanySessionRequiredError extends Error {
+  constructor() {
+    super('La sesión de la empresa venció o ya no está disponible. Usá «Cerrar sesión» y volvé a ingresar a la empresa.')
+  }
+}
 
 export class AuthRateLimitError extends Error {
   constructor(public retryAfterSeconds: number) {
@@ -52,21 +59,24 @@ export function requiresAdminPinSetup(settings: unknown) {
   return !!onboarding && typeof onboarding === 'object' && !Array.isArray(onboarding) && (onboarding as Record<string, unknown>).adminPinPending === true
 }
 
-export const USER_ROLES = ['ADMIN', 'GERENTE', 'VENDEDOR', 'CAJERA', 'TECNICO', 'REPARTIDOR'] as const
+export const USER_ROLES = ['ADMIN', 'GERENTE', 'VENDEDOR', 'CAJERA', 'TECNICO', 'REPARTIDOR', 'COMPRAS'] as const
 export type UserRole = (typeof USER_ROLES)[number]
 
 // This is a strict allow-list. Existing server-side role checks remain the
 // authority; configured permissions can only reduce the baseline of a role.
 const ROLE_PERMISSIONS: Record<UserRole, readonly string[]> = {
   ADMIN: ['*'],
-  GERENTE: ['dashboard:read', 'reports:read', 'products:manage', 'stock:manage', 'orders:manage', 'customers:manage', 'purchases:manage', 'cash:manage', 'warranties:manage', 'tradeins:manage', 'promotions:manage', 'service:manage', 'delivery:manage'],
-  VENDEDOR: ['pos:use', 'orders:own', 'customers:manage', 'products:read', 'stock:read', 'promotions:read', 'tradeins:receive', 'delivery:manage'],
-  CAJERA: ['pos:use', 'orders:branch', 'customers:manage', 'products:read', 'stock:read', 'payments:manage', 'delivery:manage'],
+  GERENTE: ['dashboard:read', 'reports:read', 'products:manage', 'stock:manage', 'orders:manage', 'customers:manage', 'purchases:manage', 'cash:manage', 'warranties:manage', 'tradeins:manage', 'promotions:manage', 'service:manage', 'delivery:manage', 'attendance:clock', 'attendance:manage'],
+  VENDEDOR: ['pos:use', 'orders:own', 'customers:manage', 'products:read', 'stock:read', 'promotions:read', 'tradeins:receive', 'delivery:manage', 'attendance:clock'],
+  CAJERA: ['pos:use', 'orders:branch', 'customers:manage', 'products:read', 'stock:read', 'payments:manage', 'delivery:manage', 'attendance:clock'],
   // Taller: ve stock y clientes y gestiona las órdenes de servicio técnico.
-  TECNICO: ['customers:manage', 'products:read', 'stock:read', 'service:manage', 'warranties:manage'],
+  TECNICO: ['customers:manage', 'products:read', 'stock:read', 'service:manage', 'warranties:manage', 'attendance:clock'],
   // Reparto propio: solo sus pedidos asignados, el pre-cobro en la calle y la
   // rendición en la tienda. No cobra ni vende desde el panel de venta.
-  REPARTIDOR: ['delivery:use'],
+  REPARTIDOR: ['delivery:use', 'attendance:clock'],
+  // Compras: lo que falta comprar, compras, lotes y recepción. No vende, no
+  // cobra y no paga (marcar pagado sigue siendo de quien maneja la caja).
+  COMPRAS: ['stock:manage', 'stock:read', 'products:read', 'attendance:clock'],
 }
 
 type ScheduleWindow = { days: number[]; start: string; end: string }
@@ -96,6 +106,8 @@ export const PERMISSION_CATALOG: readonly { id: string; label: string }[] = [
   { id: 'tradeins:manage', label: 'Pipeline de Trade-In' },
   { id: 'promotions:read', label: 'Consultar promociones' },
   { id: 'promotions:manage', label: 'Gestionar promociones' },
+  { id: 'attendance:clock', label: 'Marcar su propia entrada y salida' },
+  { id: 'attendance:manage', label: 'Ver y corregir la asistencia del equipo' },
 ]
 
 /** Permisos base del rol (sin el comodín del ADMIN). */
@@ -356,7 +368,13 @@ export async function authenticateSeller(request: Request, input: PinInput) {
   const parent = await companySession(request)
   const sellerId = String(input.sellerId ?? input.userId ?? '')
   const pin = String(input.pin ?? '')
-  if (!parent || !pinValido(pin)) return null
+  if (!parent) {
+    // Un origen ajeno conserva la respuesta genérica: no revela si había
+    // cookies válidas. Bearer sigue el contrato nativo, independiente del origen.
+    if (!/^Bearer\s+.+$/i.test(request.headers.get('authorization') || '') && !sameOrigin(request)) return null
+    throw new CompanySessionRequiredError()
+  }
+  if (!pinValido(pin)) return null
   const auditMetadata = authRequestMetadata(request)
   type SellerRow = {
     id: string; tenantId: string; name: string; role: string; branchId: string | null; pinHash: string; pinLength: number | null; status: string; permissions: unknown; accessSchedule: unknown; failedLoginAttempts: number; lockedUntil: Date | null
@@ -452,11 +470,11 @@ function sessionUser(user: { id: string; tenantId: string; name: string; role: s
   return { id: user.id, tenantId: user.tenantId, name: user.name, role: user.role, branchId: user.branchId, pinLength: user.pinLength ?? null, permissions: effectivePermissions(user.role, user.permissions) }
 }
 
-export async function requireSession(request: Request): Promise<SessionContext | null> {
+export async function requireSession(request: Request, options: { allowMcpOrigin?: boolean; allowMcpGetNoOrigin?: boolean } = {}): Promise<SessionContext | null> {
   const authorization = request.headers.get('authorization')
   const match = authorization?.match(/^Bearer\s+(.+)$/i)
   const cookie = readCookie(request, COOKIE_SELLER)
-  if (!match && (!cookie || !sameOrigin(request))) return null
+  if (!match && (!cookie || (!sameOrigin(request) && !(options.allowMcpOrigin && sameOriginForMcp(request)) && !(options.allowMcpGetNoOrigin && isMcpIssuerRequest(request))))) return null
   const session = await prisma.session.findUnique({ where: { tokenHash: hashToken(match ? match[1] : cookie) }, include: { user: true } })
   const now = new Date()
   if (!session || session.level !== 'SELLER' || !session.userId || !session.user || !isSessionUsable({ ...session, user: session.user }, now)) return null

@@ -1,12 +1,19 @@
 import { useCallback, useState } from 'react'
 import { useSesion } from '@/lib/sesion'
 import { api } from '@/lib/api/client'
-import { Aviso, Badge, Button, Input, Modal, Money, MoneyInput, Select, useToast } from '@/components/ui'
+import { Aviso, Badge, Button, Input, Money, MoneyInput, Select, useToast } from '@/components/ui'
+import Popup from '@/components/shared/Popup'
 import Icon from '@/components/shared/Icon'
 import ListaDensa from '@/components/shared/ListaDensa'
+import WhatsAppMenu from '@/components/shared/WhatsAppMenu'
+import AvisarPorCorreo from '@/components/shared/AvisarPorCorreo'
+import { itemsDeResumenCorreoDemo, tipoCorreoDemoDeEntrega } from '@/lib/demoCorreoRequest'
+import { plantillaDeEntrega } from '@/lib/avisos'
 import { usePaginaLista } from '@/components/shared/usePaginaLista'
 import { ChipsReparto } from './ChipsReparto'
+import EtiquetaEnvioPopup from './EtiquetaEnvioPopup'
 import './entregasF3.css'
+import '@/components/shared/operacionRediseno.css'
 import { codigoPedido } from '@/utils/pedido'
 import { montoTexto } from '@/utils/moneda'
 import { useSellerData, SellerFeedback } from '@/components/ventas/SellerData'
@@ -18,6 +25,16 @@ const TONO_ESTADO = (fulfillment) => fulfillment === 'DELIVERED' ? 'green'
     : fulfillment === 'READY_FOR_PICKUP' ? 'orange'
       : 'slate'
 
+// Variables de la plantilla para un reparto (mismas claves que los pedidos).
+const contextoAviso = (row) => ({
+  cliente: row.cliente || 'cliente',
+  nombre: row.cliente || 'cliente',
+  pedido: codigoPedido(row.number),
+  total: montoTexto(row.total),
+  saldo_pendiente: montoTexto(row.pendiente),
+  producto: (row.articulos?.[0] || '').replace(/^\d+×\s*/, ''),
+})
+
 function FilaMonto({ label, value, tono = '' }) {
   return (
     <span>
@@ -27,7 +44,7 @@ function FilaMonto({ label, value, tono = '' }) {
   )
 }
 
-function PedidoReparto({ row, onCobrar, onEstado, busy }) {
+function PedidoReparto({ row, onCobrar, onEstado, onEtiqueta, busy }) {
   const pendiente = row.pendiente > 0
   return (
     <article data-testid="reparto-pedido" data-pedido={row.number} className="entregas-f3-order">
@@ -72,11 +89,27 @@ function PedidoReparto({ row, onCobrar, onEstado, busy }) {
             <Icon name="check" className="h-4 w-4" />Marcar entregado
           </Button>
         )}
+        <Button type="button" variant="outline" disabled={busy} onClick={() => onEtiqueta(row)} data-testid="etiqueta-envio-pedido">
+          <Icon name="printer" className="h-4 w-4" />Etiqueta de envío
+        </Button>
         {pendiente && (
           <Button type="button" variant="outline" disabled={busy} onClick={() => onCobrar(row)} data-testid="reparto-cobrar">
             <Icon name="money" className="h-4 w-4" />Registrar cobro
           </Button>
         )}
+        {/* Avisar al cliente con la plantilla del estado del reparto; no envía solo. */}
+        {row.telefonoCliente && (
+          <WhatsAppMenu
+            telefono={row.telefonoCliente}
+            countryCode={row.codigoPais}
+            category="ORDERS"
+            preferKey={plantillaDeEntrega(row.fulfillment === 'PROCESSING' ? 'IN_TRANSIT' : row.fulfillment)}
+            contexto={contextoAviso(row)}
+            title={row.cliente}
+            disabled={busy}
+          />
+        )}
+        <AvisarPorCorreo email={row.email} category="ORDERS" evento={plantillaDeEntrega(row.fulfillment === 'PROCESSING' ? 'IN_TRANSIT' : row.fulfillment)} contexto={contextoAviso(row)} title={row.cliente} disabled={busy} demoCorreo={{ kind: tipoCorreoDemoDeEntrega(row.fulfillment === 'PROCESSING' ? 'IN_TRANSIT' : row.fulfillment), numero: row.number, cliente: row.cliente, items: itemsDeResumenCorreoDemo(row.articulos, row.total) }} />
       </div>
     </article>
   )
@@ -97,6 +130,7 @@ export default function DriverOrders() {
   const data = useSellerData(`/api/delivery/orders?estado=${estado}`, deliveryFields, demoRead, esDemo, { limit: 50 })
   const pagina = usePaginaLista(data.rows, { tamano: 10, modo: 'mas' })
   const [ocupado, setOcupado] = useState('')
+  const [paraEtiqueta, setParaEtiqueta] = useState(null)
 
   function abrirCobro(row) {
     setCobro(row); setMonto(row.pendiente); setMetodo('CASH'); setReferencia(''); setError('')
@@ -140,7 +174,7 @@ export default function DriverOrders() {
   }
 
   return (
-    <div className="entregas-f3-assignments">
+    <div className="op-rd entregas-f3-assignments">
       <div className="entregas-f3-filters">
         <ChipsReparto flat value={estado} onChange={setEstado} items={[['activos', 'A entregar'], ['entregados', 'Entregados']]} />
         <button type="button" onClick={data.refresh} disabled={data.loading} className="entregas-f3-refresh">Actualizar</button>
@@ -151,10 +185,20 @@ export default function DriverOrders() {
         claseFilas="entregas-f3-grid"
         etiquetaPie="Más repartos"
         unidad="repartos"
-        renderFila={row => <PedidoReparto key={row.id} row={row} onCobrar={abrirCobro} onEstado={cambiarEstado} busy={ocupado === row.id} />}
+        renderFila={row => <PedidoReparto key={row.id} row={row} onCobrar={abrirCobro} onEstado={cambiarEstado} onEtiqueta={fila => setParaEtiqueta([fila.orden])} busy={ocupado === row.id} />}
       />
+      <EtiquetaEnvioPopup open={Boolean(paraEtiqueta)} ordenes={paraEtiqueta || []} onClose={() => setParaEtiqueta(null)} />
 
-      <Modal open={Boolean(cobro)} onClose={() => !enviando && setCobro(null)} title="Registrar cobro en la calle" size="corto">
+      <Popup
+        open={Boolean(cobro)}
+        onClose={() => !enviando && setCobro(null)}
+        busy={enviando}
+        title="Registrar cobro en la calle"
+        acciones={{
+          secundaria: { label: 'Cancelar', disabled: enviando, onClick: () => setCobro(null) },
+          primaria: { label: enviando ? 'Registrando…' : 'Registrar cobro', disabled: enviando, onClick: registrarCobro, 'data-testid': 'reparto-cobro-confirmar' },
+        }}
+      >
         {cobro && (
           <div className="space-y-4">
             <p className="text-sm text-mute">
@@ -182,13 +226,9 @@ export default function DriverOrders() {
             <p className="rounded-xl border border-warn/25 bg-warn/10 px-3 py-2 text-xs text-warn">
               El cobro queda pendiente hasta que la tienda verifique tu rendición.
             </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" disabled={enviando} onClick={() => setCobro(null)}>Cancelar</Button>
-              <Button type="button" disabled={enviando} onClick={registrarCobro} data-testid="reparto-cobro-confirmar">{enviando ? 'Registrando…' : 'Registrar cobro'}</Button>
-            </div>
           </div>
         )}
-      </Modal>
+      </Popup>
     </div>
   )
 }

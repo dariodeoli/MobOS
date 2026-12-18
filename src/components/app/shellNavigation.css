@@ -1,11 +1,16 @@
 /* Scoped to the authenticated shell; landing, portal and demo data are unchanged. */
 .shell-nav-v2 {
-  --c-paper: 246 247 246;
+  /* Dirección «Grafito» (src/styles/tokens.css): lienzo neutro frío,
+     superficies blancas y líneas hairline; el cromo grafito del menú se
+     aplica en panel-foundation.css. */
+  --c-paper: 241 241 243;
   --c-ink: 255 255 255;
-  --c-ink-600: 228 231 228;
-  --c-ink-700: 240 242 240;
-  --c-fore: 14 17 22;
-  --c-mute: 90 100 112;
+  --c-ink-900: 255 255 255;
+  --c-ink-800: 248 248 249;
+  --c-ink-600: 225 225 229;
+  --c-ink-700: 238 238 241;
+  --c-fore: 24 24 27;
+  --c-mute: 90 92 100;
   --shell-bottom-space: calc(56px + env(safe-area-inset-bottom, 0px));
 }
 /* #587: el rail colapsado es una columna de iconos estable. Nunca se desplaza
@@ -49,12 +54,15 @@
   }
 }
 .dark .shell-nav-v2 {
-  --c-paper: 11 13 16;
-  --c-ink: 19 22 27;
-  --c-ink-600: 47 53 64;
-  --c-ink-700: 24 28 34;
-  --c-fore: 242 244 247;
-  --c-mute: 163 172 184;
+  /* Oscuro de verdad: cuanto más elevada la superficie, más clara. */
+  --c-paper: 17 17 19;
+  --c-ink: 27 27 30;
+  --c-ink-900: 22 22 25;
+  --c-ink-800: 33 33 37;
+  --c-ink-600: 58 58 64;
+  --c-ink-700: 42 42 47;
+  --c-fore: 244 244 245;
+  --c-mute: 163 164 172;
 }
 .shell-nav-v2 .shell-body {
   padding-bottom: var(--shell-bottom-space);
@@ -68,9 +76,16 @@
 }
 /* Shared alignment contract for every authenticated page: the page title,
    page actions and shell selectors sit on the same 44px control rhythm. */
-.shell-nav-v2 .shell-page-header-row:has([data-testid='shell-page-title']:not(.sr-only)),
-.shell-nav-v2 .shell-page-header-row:has(.shell-page-header-actions) {
+.shell-nav-v2 .shell-page-header-row:has([data-testid='shell-page-title']:not(.sr-only, .max-lg\:sr-only)),
+.shell-nav-v2 .shell-page-header-row:has(.shell-page-header-actions:not([data-solo-escritorio])) {
   min-height: 44px;
+}
+/* Acciones solo de escritorio (utilidades): en celular no dejan una fila vacía de 44 px. */
+@media (min-width: 1024px) {
+  .shell-nav-v2 .shell-page-header-row:has([data-testid='shell-page-title']),
+  .shell-nav-v2 .shell-page-header-row:has(.shell-page-header-actions[data-solo-escritorio]) {
+    min-height: 44px;
+  }
 }
 .shell-nav-v2 .shell-page-header-actions {
   min-height: 44px;
@@ -88,13 +103,19 @@
   height: 44px;
   min-height: 44px;
 }
-/* Primary action colors only; semantic green statuses and the logo stay intact. */
+/* Pulido: el botón primario es siempre el verde de marca (--c-fono) con la tinta
+   `onbrand` (AA en claro y oscuro). Antes quedaba negro en el shell y convivía
+   con el verde de «Vender»: una sola jerarquía visual para la acción principal. */
 .shell-nav-v2 button.bg-fono:not([role='switch']) {
-  background: rgb(var(--c-fore));
-  color: rgb(var(--c-ink));
+  background-color: rgb(var(--c-fono));
+  color: rgb(var(--c-onbrand));
 }
-.shell-nav-v2 button.bg-fono:not([role='switch']):hover {
-  opacity: 0.9;
+.shell-nav-v2 button.bg-fono:not([role='switch']):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.shell-nav-v2 button.bg-fono:not([role='switch']):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 @media (min-width: 1024px) {
   .shell-nav-v2 .shell-body {
@@ -171,6 +192,14 @@
 /* Detail pages (RecordHeader): the content starts right under the record row. */
 .shell-nav-v2 .shell-body[data-registro='1'] > main {
   padding-top: 0.5rem;
+}
+
+/* Configuración already exposes its own section rail/menu. Keep the demo-only
+   guidance out of that navigation workspace so the first section starts near
+   the shared header at every viewport, without removing the guidance from the
+   rest of the demo. */
+.shell-nav-v2 .shell-body[data-config-route='1'] [data-testid='demo-guia-aviso'] {
+  display: none;
 }
 
 /* #410 · Ajuste al que llegó la búsqueda: resaltado breve y sin movimiento
