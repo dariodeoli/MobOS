@@ -47,6 +47,21 @@ const precio = (row) => Number(row?.pricePyg ?? row?.precioVenta ?? 0)
 const mayorista = (row) => Number(row?.wholesalePricePyg ?? 0)
 const usd = (row) => Number(row?.priceUsd ?? 0)
 
+// #30 — la capacidad (GB/TB) se destaca en una cápsula propia en la tarjeta,
+// para leerla de un vistazo en vez de mezclada dentro del nombre.
+const CAP_RE = /\b(\d+)\s?(TB|GB)\b/i
+const capacidadProducto = (row) => {
+  const campo = String(row?.capacity || '').trim()
+  if (campo) return campo.replace(/\s+/g, '').toUpperCase()
+  const m = String(row?.name || '').match(CAP_RE)
+  return m ? `${m[1]}${m[2].toUpperCase()}` : ''
+}
+// Nombre sin la capacidad: cuando se muestra en cápsula no se repite en el nombre.
+const nombreSinCapacidad = (row) => {
+  const limpio = String(row?.name || '').replace(CAP_RE, '').replace(/\s{2,}/g, ' ').trim()
+  return limpio || row?.name || ''
+}
+
 // Tabla compacta del catálogo: una fila por producto, encabezados ordenables y
 // el precio/stock siempre en la misma columna.
 const GRID_CATALOGO_SIN_MAYORISTA = 'grid min-w-0 grid-cols-[2.75rem_minmax(0,1.6fr)_5rem_6.5rem_minmax(0,1fr)_8rem_3rem] xl:grid-cols-[2.75rem_minmax(0,1.6fr)_5rem_6.5rem_minmax(0,1fr)_5.5rem_8rem_3rem] items-center gap-x-2'
@@ -88,14 +103,19 @@ function FilaProducto({ row, onClick, seleccionado = false, onAlternar, colores,
 // Tarjeta compacta para la vista de cuadrícula.
 function TarjetaProducto({ row, onClick, mayoristas = true }) {
   const stock = Number(row.stock ?? 0)
+  const cap = capacidadProducto(row)
+  const nombre = cap ? nombreSinCapacidad(row) : row.name
   return (
     <button type="button" data-testid="producto-fila" onClick={onClick} className="group flex w-full flex-col rounded-2xl border border-fore/10 bg-ink-800/40 p-3 text-left md:p-4 transition hover:border-fono/40 hover:bg-ink-700/50">
       <span className="flex items-start justify-between gap-2">
         <FotoProducto src={fotoDe(row)} size={40} icono={categoriaMeta(row).icon} />
-        <b className="min-w-0 flex-1 truncate text-sm">{row.name}</b>
+        <b className="min-w-0 flex-1 truncate text-sm">{nombre}</b>
         <Badge color={CONDITION_TONE[row.condition] || 'slate'}>{CONDITION[row.condition] || 'Nuevo'}</Badge>
       </span>
-      <span className="mt-1 block truncate font-mono text-[11px] text-mute">{row.sku || 'Sin SKU'}{row.category ? ` · ${row.category}` : ''}</span>
+      <span className="mt-1 flex items-center gap-1.5">
+        {cap && <span data-testid="producto-capacidad" className="shrink-0 rounded-full bg-fono/15 px-2 py-0.5 text-[11px] font-bold text-fono-light" title={`Capacidad ${cap}`}>{cap}</span>}
+        <span className="min-w-0 truncate font-mono text-[11px] text-mute">{row.sku || 'Sin SKU'}{row.category ? ` · ${row.category}` : ''}</span>
+      </span>
       {textoCompatibilidad(row) && <span className="mt-0.5 block truncate text-[11px] text-mute">{textoCompatibilidad(row)}</span>}
       <span className="mt-2 text-lg font-bold tabular-nums text-fono-light md:mt-3 md:text-xl">{precio(row) > 0 ? gs(precio(row)) : '—'}</span>
       {mayoristas && mayorista(row) > 0 && <span className="mt-0.5 text-[11px] text-mute">Mayorista {gs(mayorista(row))}</span>}
