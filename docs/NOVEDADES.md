@@ -11,6 +11,18 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.254 — 2026-12-18
+
+- **Ventas:** buscar en el POS ahora entiende por palabras: escribir «ip 12» encuentra el iPhone 12 sin traer de más los 128/512.
+- **Ventas:** en Compras las columnas se leen mejor — Producto más ancha para ver el nombre completo, Cantidad más compacta y con separador de miles, y Costo más ancho para montos grandes.
+- **Inventario:** el semáforo de inspección (PhoneCheck) muestra color según el estado: verde «Bien», ámbar «Con observación», rojo «Falla».
+- **Inventario:** al abrir «Consultas IMEI» desde una unidad, el IMEI viene precargado; no hay que tipearlo de nuevo.
+- **Inventario:** se puede llevar el saldo de cada producto **por ubicación/sector** dentro de una sucursal (no solo el total); los conteos por sector ajustan ese saldo en la misma operación, y si un producto todavía no tiene saldo en una ubicación el conteo se rechaza en vez de inventar dónde estaba.
+- **Inventario:** quedan bloqueadas las ediciones viejas de stock (ventas, ajustes, recepciones, edición manual) sobre productos que ya se manejan por ubicación, para que los totales no se pisen.
+- **Inventario:** las filas de «Equipos por estado» quedan alineadas en columnas para leerlas de un vistazo.
+- **Demo:** el dueño puede recorrer la demo «cambiando de vista» (Dueño / Técnico / Cliente) sin crear sesiones reales ni tocar datos; la vista Cliente abre el portal público con datos de ejemplo.
+- **Otros:** los campos numéricos (montos y cantidades) dejan de verse en tipografía monoespaciada y se leen con la tipografía normal de la app.
+
 ## v1.0.253 — 2026-12-02
 
 - **Equipo:** llegó **Asistencia**. Cada persona marca su entrada y su salida del día con una foto desde el celular; la hora la pone el sistema y avisa si llegó tarde o se fue antes. Se marca desde «Mi jornada», en el menú del perfil.
