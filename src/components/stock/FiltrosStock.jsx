@@ -25,7 +25,47 @@ const OPCIONES_ESTADO = [
 ]
 const textoDe = (opciones, valor) => opciones.find(([id]) => id === valor)?.[1] || ''
 
-function Opciones({ etiqueta, testId, valor, opciones, onElegir, vertical = false, textoTodos = 'Todos' }) {
+// #25 — ícono + color por opción. Estado toma su color semántico (el mismo de
+// la lista: disponible verde, reservado violeta, defectuoso ámbar, en tránsito
+// azul, vendidos rojo, eliminados gris). Tipo/Sucursal/Proveedor solo ícono.
+const META_ESTADO = {
+  disponible: { punto: 'bg-ok', icono: 'check' },
+  reservado: { punto: 'bg-reserved', icono: 'clock' },
+  defectuoso: { punto: 'bg-warn', icono: 'alert' },
+  en_transito: { punto: 'bg-info', icono: 'truck' },
+  vendido: { punto: 'bg-bad', icono: 'tag' },
+  vendidos: { punto: 'bg-bad', icono: 'tag' },
+  eliminados: { punto: 'bg-mute', icono: 'trash' },
+}
+const META_TIPO = {
+  EQUIPO: { icono: 'phone' },
+  ACCESORIO: { icono: 'cart' },
+  REPUESTO: { icono: 'wrench' },
+  OTRO: { icono: 'box' },
+}
+const META_ICONO_FIJO = { sucursal: 'store', proveedor: 'building' }
+// Resolutor de metadatos por grupo: devuelve { punto?, icono? } o null («Todos»).
+const metaDe = (grupoId) => (id) => {
+  if (!id) return null
+  if (grupoId === 'estado') return META_ESTADO[id] || null
+  if (grupoId === 'tipo') return META_TIPO[id] || null
+  if (META_ICONO_FIJO[grupoId]) return { icono: META_ICONO_FIJO[grupoId] }
+  return null
+}
+
+// Punto de color + ícono de una opción (reutilizado por la lista y el chip).
+function Adorno({ meta }) {
+  if (!meta) return null
+  return (
+    <>
+      {meta.punto ? <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', meta.punto)} /> : null}
+      {meta.icono ? <Icon name={meta.icono} className="h-3.5 w-3.5 shrink-0 text-mute" /> : null}
+    </>
+  )
+}
+
+function Opciones({ etiqueta, testId, valor, opciones, onElegir, vertical = false, textoTodos = 'Todos', meta }) {
+  const resolver = meta || (() => null)
   return (
     <div role="group" aria-label={etiqueta} data-testid={testId} className={cn('flex gap-1.5', vertical ? 'flex-col' : 'flex-wrap items-center')}>
       {[['', textoTodos], ...opciones].map(([id, texto]) => {
@@ -38,15 +78,16 @@ function Opciones({ etiqueta, testId, valor, opciones, onElegir, vertical = fals
             data-testid={`filtro-${testId}-${id || 'todos'}`}
             onClick={() => onElegir(id)}
             className={cn(
-              'transition',
+              'inline-flex items-center gap-1.5 transition',
               vertical
-                ? 'flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm lg:min-h-9'
+                ? 'min-h-11 w-full rounded-lg px-3 text-left text-sm lg:min-h-9'
                 : 'min-h-11 rounded-full border px-3 text-xs font-semibold',
               vertical
                 ? (activo ? 'bg-ink-700 font-semibold text-fore' : 'text-mute hover:bg-ink-700 hover:text-fore')
                 : (activo ? 'border-fono bg-fono text-onbrand' : 'border-ink-600 text-mute hover:border-fono/40 hover:text-fore'),
             )}
           >
+            <Adorno meta={resolver(id)} />
             {texto}
           </button>
         )
@@ -56,7 +97,7 @@ function Opciones({ etiqueta, testId, valor, opciones, onElegir, vertical = fals
 }
 
 // Chip de escritorio: el valor elegido queda en el rótulo («Estado: Reservado»).
-function ChipFiltro({ etiqueta, testId, valorTexto, children }) {
+function ChipFiltro({ etiqueta, testId, valorTexto, metaActiva, children }) {
   const [abierto, setAbierto] = useState(false)
   const raiz = useRef(null)
   const gatillo = useRef(null)
@@ -89,6 +130,7 @@ function ChipFiltro({ etiqueta, testId, valorTexto, children }) {
           activo ? 'border-fono bg-fono/10 text-fore' : 'border-ink-600 text-mute hover:border-fono/40 hover:text-fore',
         )}
       >
+        {activo ? <Adorno meta={metaActiva} /> : null}
         {etiqueta}{activo ? `: ${valorTexto}` : ''}
         <Icon name="chevron" className={cn('h-3.5 w-3.5 shrink-0 transition-transform', abierto && 'rotate-180')} />
       </button>
@@ -122,10 +164,10 @@ export default function FiltrosStock({
   const estado = vista === 'vendidos' || vista === 'eliminados' ? vista : filtros.estado
   const textoEstado = estado ? textoDe(OPCIONES_ESTADO, estado) || textoDe(ESTADOS_STOCK, estado) : ''
   const grupos = [
-    { id: 'tipo', etiqueta: 'Tipo', valor: filtros.tipo, opciones: TIPOS_STOCK, texto: textoDe(TIPOS_STOCK, filtros.tipo), elegir: (tipo) => onCambio({ tipo }) },
-    { id: 'estado', etiqueta: 'Estado', valor: estado, opciones: OPCIONES_ESTADO, texto: textoEstado, elegir: (siguiente) => onEstado(siguiente) },
-    { id: 'sucursal', etiqueta: 'Sucursal', valor: filtros.sucursal, opciones: opcionesSucursal, texto: textoDe(opcionesSucursal, filtros.sucursal), elegir: (sucursal) => onCambio({ sucursal: sucursal || SUCURSAL_TODAS }), textoTodos: 'Todas' },
-    ...(verProveedor ? [{ id: 'proveedor', etiqueta: 'Proveedor', valor: filtros.proveedor, opciones: opcionesProveedor, texto: textoDe(opcionesProveedor, filtros.proveedor), elegir: (proveedor) => onCambio({ proveedor }) }] : []),
+    { id: 'tipo', etiqueta: 'Tipo', valor: filtros.tipo, opciones: TIPOS_STOCK, texto: textoDe(TIPOS_STOCK, filtros.tipo), elegir: (tipo) => onCambio({ tipo }), meta: metaDe('tipo') },
+    { id: 'estado', etiqueta: 'Estado', valor: estado, opciones: OPCIONES_ESTADO, texto: textoEstado, elegir: (siguiente) => onEstado(siguiente), meta: metaDe('estado') },
+    { id: 'sucursal', etiqueta: 'Sucursal', valor: filtros.sucursal, opciones: opcionesSucursal, texto: textoDe(opcionesSucursal, filtros.sucursal), elegir: (sucursal) => onCambio({ sucursal: sucursal || SUCURSAL_TODAS }), textoTodos: 'Todas', meta: metaDe('sucursal') },
+    ...(verProveedor ? [{ id: 'proveedor', etiqueta: 'Proveedor', valor: filtros.proveedor, opciones: opcionesProveedor, texto: textoDe(opcionesProveedor, filtros.proveedor), elegir: (proveedor) => onCambio({ proveedor }), meta: metaDe('proveedor') }] : []),
   ]
   const periodoTexto = vista === 'vendidos' && filtros.periodo ? textoDe(PERIODOS, filtros.periodo) : ''
   const cambiarPeriodo = (periodo) => onCambio({ periodo, ...(periodo === 'rango' ? {} : { desde: '', hasta: '' }) })
@@ -183,7 +225,7 @@ export default function FiltrosStock({
             {grupos.map((grupo) => (
               <div key={grupo.id} className="space-y-1.5">
                 <p className={ROTULO_DATO}>{grupo.etiqueta}</p>
-                <Opciones etiqueta={grupo.etiqueta} testId={grupo.id} valor={grupo.valor} opciones={grupo.opciones} textoTodos={grupo.textoTodos} onElegir={grupo.elegir} />
+                <Opciones etiqueta={grupo.etiqueta} testId={grupo.id} valor={grupo.valor} opciones={grupo.opciones} textoTodos={grupo.textoTodos} onElegir={grupo.elegir} meta={grupo.meta} />
               </div>
             ))}
             {selectorOrden ? (
@@ -211,8 +253,8 @@ export default function FiltrosStock({
   return (
     <div data-testid="filtros-stock" className="flex flex-wrap items-center gap-2">
       {grupos.map((grupo) => (
-        <ChipFiltro key={grupo.id} etiqueta={grupo.etiqueta} testId={grupo.id} valorTexto={grupo.texto}>
-          {(cerrar) => <Opciones etiqueta={grupo.etiqueta} testId={grupo.id} valor={grupo.valor} opciones={grupo.opciones} textoTodos={grupo.textoTodos} vertical onElegir={(id) => { grupo.elegir(id); cerrar() }} />}
+        <ChipFiltro key={grupo.id} etiqueta={grupo.etiqueta} testId={grupo.id} valorTexto={grupo.texto} metaActiva={grupo.meta(grupo.valor)}>
+          {(cerrar) => <Opciones etiqueta={grupo.etiqueta} testId={grupo.id} valor={grupo.valor} opciones={grupo.opciones} textoTodos={grupo.textoTodos} vertical onElegir={(id) => { grupo.elegir(id); cerrar() }} meta={grupo.meta} />}
         </ChipFiltro>
       ))}
       {vista === 'vendidos' ? (
