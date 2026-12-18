@@ -1047,8 +1047,18 @@ export default function FormularioVenta({
     if (!query) return true
     // Nombre, modelo/variante y SKU: tipear el código a mano tiene que
     // encontrar el producto igual que el escaneo (#148 §11).
-    return [fam.base, ...fam.items.map(item => item.nombre), ...fam.items.map(item => String(item.sku || ''))].some(text =>
-      text.toLocaleLowerCase().includes(query),
+    // Búsqueda por tokens: cada palabra tipeada debe prefijar alguna palabra de
+    // los datos del producto, así "ip 12" encuentra "iPhone 12 128GB" (antes
+    // exigía que el texto completo contuviera la frase entera y no matcheaba).
+    // Un número tipeado NO matchea un número más largo ("12" ≠ "128"/"512"),
+    // para no traer todos los modelos al buscar "12".
+    const palabras = [fam.base, ...fam.items.map(item => item.nombre), ...fam.items.map(item => String(item.sku || ''))]
+      .join(' ')
+      .toLocaleLowerCase()
+      .split(/[^a-z0-9]+/i)
+      .filter(Boolean)
+    return query.split(/\s+/).filter(Boolean).every(token =>
+      palabras.some(palabra => palabra.startsWith(token) && !(/\d$/.test(token) && /\d/.test(palabra.charAt(token.length)))),
     )
   })
   // Página del servidor: se agrupa en familias, pero cada familia se completa
