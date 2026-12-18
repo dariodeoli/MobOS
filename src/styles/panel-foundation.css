@@ -64,6 +64,16 @@ html.dark .v3-portal {
   font-family: var(--ds-font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* Inputs numéricos sin monoespaciado: la librería aplica mono a todo
+   input[inputmode="numeric"] (pensado para IMEI/serial), pero en campos cortos
+   (ciclos, batería %, cantidad, costo) el placeholder y los números se ven «a
+   máquina de escribir». Volvemos a la fuente normal; `tabular-nums` (regla de
+   la librería) sigue alineando los dígitos. Para forzar mono en un campo
+   puntual (IMEI/serial), marcarlo con [data-mono]. */
+.shell-nav-v2 input[inputmode="numeric"]:not([data-mono]),
+.v3-portal input[inputmode="numeric"]:not([data-mono]) {
+  font-family: var(--ds-font-sans);
+}
 .shell-nav-v2.shell-nav-v2 [data-testid='shell-page-title'] {
   font-size: var(--ds-text-xl);
   line-height: 1.75rem;
