@@ -29,10 +29,23 @@ export default function PrecioStockProducto({ productos = [], precios = {}, carg
   const enSucursal = productos.filter(product => !sucursal?.id || !product.branchId || product.branchId === sucursal.id)
   const baseCondicion = enSucursal.length ? enSucursal : productos
   const porCondicion = new Map()
-  for (const product of baseCondicion) {
-    const clave = product.condition || product.condicion || 'NEW'
-    const stock = typeof product.stock === 'number' && Number.isFinite(product.stock) && product.stock >= 0 ? product.stock : 0
-    porCondicion.set(clave, (porCondicion.get(clave) || 0) + stock)
+  // #31b: si las filas traen el desglose real por unidad (conditionCounts), lo
+  // usamos para que diga la mezcla verdadera (Nuevo 3 · Seminuevo 1) en vez de
+  // contar todo como la condición nominal del producto. Si ninguna fila lo trae
+  // (modo real sin desglose), caemos al heurístico por condición nominal + stock.
+  const conConteos = baseCondicion.filter(product => product.conditionCounts && typeof product.conditionCounts === 'object')
+  if (conConteos.length) {
+    for (const product of conConteos) {
+      for (const [clave, cantidad] of Object.entries(product.conditionCounts)) {
+        if (cantidad > 0) porCondicion.set(clave, (porCondicion.get(clave) || 0) + cantidad)
+      }
+    }
+  } else {
+    for (const product of baseCondicion) {
+      const clave = product.condition || product.condicion || 'NEW'
+      const stock = typeof product.stock === 'number' && Number.isFinite(product.stock) && product.stock >= 0 ? product.stock : 0
+      porCondicion.set(clave, (porCondicion.get(clave) || 0) + stock)
+    }
   }
   const condiciones = ['NEW', 'USED', 'REFURBISHED'].filter(clave => porCondicion.has(clave))
     .concat([...porCondicion.keys()].filter(clave => !['NEW', 'USED', 'REFURBISHED'].includes(clave)))

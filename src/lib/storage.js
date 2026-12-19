@@ -333,19 +333,33 @@ function sincronizarCatalogoDemo() {
   const unidades = listDemoUnits()
   if (!unidades.length) return
   const disponibles = new Map()
+  // #31b: además del stock, el desglose real de condición (NEW/USED/REFURBISHED)
+  // entre las unidades DISPONIBLES, para que el catálogo y el POS no digan
+  // «Nuevo» cuando adentro hay nuevos + seminuevos. Mismo universo que el stock
+  // (todas las sucursales, solo AVAILABLE), así los conteos suman al stock.
+  const condiciones = new Map()
   for (const unidad of unidades) {
     if (!unidad?.productId) continue
     if (!disponibles.has(unidad.productId)) disponibles.set(unidad.productId, 0)
-    if (unidad.status === 'AVAILABLE') disponibles.set(unidad.productId, disponibles.get(unidad.productId) + 1)
+    if (unidad.status === 'AVAILABLE') {
+      disponibles.set(unidad.productId, disponibles.get(unidad.productId) + 1)
+      const cuenta = condiciones.get(unidad.productId) || { NEW: 0, USED: 0, REFURBISHED: 0 }
+      const clave = unidad.condition || 'NEW'
+      cuenta[clave] = (cuenta[clave] || 0) + 1
+      condiciones.set(unidad.productId, cuenta)
+    }
   }
   if (!disponibles.size) return
   let cambio = false
   cache.productos = cache.productos.map((producto) => {
     if (!disponibles.has(producto.id)) return producto
     const stock = disponibles.get(producto.id)
-    if (Number(producto.stock) === stock) return producto
+    const conditionCounts = condiciones.get(producto.id) || null
+    const mismoStock = Number(producto.stock) === stock
+    const mismaCond = JSON.stringify(producto.conditionCounts || null) === JSON.stringify(conditionCounts)
+    if (mismoStock && mismaCond) return producto
     cambio = true
-    return { ...producto, stock }
+    return { ...producto, stock, conditionCounts }
   })
   if (cambio) {
     persistMirror()
