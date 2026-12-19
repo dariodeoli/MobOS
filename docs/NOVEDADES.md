@@ -11,6 +11,10 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.257 — 2026-12-18
+
+- **Ventas:** en el buscador del punto de venta, el estado de cada modelo ahora refleja la **mezcla real** de sus unidades disponibles. Si hay nuevos y seminuevos juntos, se ve «Nuevo 3 · Seminuevo 1» (los números suman al stock) en vez de decir «Nuevo 4» como si fueran todos nuevos. Vale para la vista Tarjetas y la Lista.
+
 ## v1.0.256 — 2026-12-18
 
 - **Inventario:** en el catálogo de Productos, el estado de cada producto ahora refleja la **mezcla real** de sus unidades disponibles. Si un producto tiene nuevos y seminuevos a la vez, se ven las dos (o tres) etiquetas —Nuevo, Semi, Reac— en vez de decir solo «Nuevo»; el detalle con el conteo por estado aparece al pasar el mouse. Vale para la vista Tarjetas y la Lista.
