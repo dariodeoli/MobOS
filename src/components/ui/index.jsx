@@ -16,6 +16,10 @@ import {
 } from '@/utils/moneda'
 import { cn } from '@/lib/utils'
 
+// Dropdown propio premium: reemplaza al `<select>` nativo del SO en toda la app
+// (#28). Mismo nombre y API, así los 239 consumidores del barrel no cambian.
+export { Select } from './SelectCampo'
+
 // ── Kit compartido (#253) ───────────────────────────────────────────
 // La mayoría de los objetos vive en `owncoding-ui` y acá se re-exporta para
 // conservar la ruta histórica `@/components/ui`: los consumidores no cambian.
@@ -52,7 +56,6 @@ export {
   PasswordInput,
   PinInput,
   SaveActions,
-  Select,
   Skeleton,
   Subtabs,
   Textarea,
@@ -68,7 +71,7 @@ export {
 // ── Card (local: radio del tema pendiente con DSN) ──────────────────
 export function Card({ className, ...props }) {
   return (
-    <div className={cn('rounded-xl border border-ink-600 bg-ink p-5 shadow-card', className)} {...props} />
+    <div className={cn('rounded-2xl border border-ink-600/70 bg-ink p-5 shadow-card', className)} {...props} />
   )
 }
 

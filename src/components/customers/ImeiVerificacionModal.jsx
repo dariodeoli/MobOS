@@ -69,7 +69,7 @@ export default function ImeiVerificacionModal({ open, onClose, imei = '', client
   return (
     <Modal open={open} onClose={onClose} title="Verificación de IMEI" size="formulario">
       <div className="space-y-4" data-testid="imei-verificacion">
-        <div className="rounded-xl border border-ink-600 bg-ink-800 p-3 text-sm">
+        <div className="rounded-2xl border border-ink-600/70 bg-ink-800 p-4 text-sm">
           <p className="text-[11px] font-medium uppercase tracking-wider text-mute">Equipo</p>
           <p className="mt-1 font-semibold">{cliente || 'Cliente'}</p>
           <p className="mt-0.5 font-mono text-xs text-mute">IMEI {resumen?.imei || (imei ? imei : '—')}</p>
@@ -80,7 +80,7 @@ export default function ImeiVerificacionModal({ open, onClose, imei = '', client
         {!cargando && error && <Aviso tono="warn">{error}</Aviso>}
 
         {!cargando && !error && !consulta && (
-          <div className="rounded-xl border border-ink-600 p-3 text-sm text-mute">
+          <div className="rounded-2xl border border-ink-600/70 p-4 text-sm text-mute">
             <p>Todavía no hay una verificación de este IMEI.</p>
             <p className="mt-1 text-xs">La consulta al proveedor es una función paga y se ejecuta desde Inventario → Verificación de IMEI (con confirmación del costo).</p>
           </div>
@@ -88,7 +88,7 @@ export default function ImeiVerificacionModal({ open, onClose, imei = '', client
 
         {!cargando && resumen && (
           <>
-            <div className="rounded-xl border border-ink-600 p-3">
+            <div className="rounded-2xl border border-ink-600/70 p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge color={resumen.estado === 'verificado' ? 'green' : resumen.estado === 'parcial' ? 'orange' : 'slate'}>{resumen.etiqueta}</Badge>
                 {resumen.simulado && <Badge color="blue">Simulada en demo</Badge>}

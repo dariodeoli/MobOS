@@ -69,6 +69,7 @@ test('el correo y el teléfono no se escriben como input crudo fuera de sus obje
 test('los catálogos se eligen con el Select compartido', () => {
   const permitidos = new Set([
     'components/ui/index.jsx',
+    'components/ui/SelectCampo.jsx',
     'components/shared/SelectorSucursal.jsx',
     'components/shared/SelectorMedioPago.jsx',
   ])
@@ -239,9 +240,13 @@ test('el kit re-exporta la biblioteca y no reimplementa objetos (#253)', () => {
   const inicio = ui.indexOf('export {')
   const bloque = ui.slice(inicio, ui.indexOf("} from 'owncoding-ui'", inicio))
   const reexportados = [...bloque.matchAll(/([A-Za-z0-9_]+),/g)].map((m) => m[1])
-  for (const nombre of ['Input', 'Select', 'Textarea', 'Aviso', 'Nota', 'Badge', 'Button', 'PageHeader', 'PinInput', 'Money', 'CeldaMoneda', 'BarraProgreso', 'Subtabs', 'FormField']) {
+  for (const nombre of ['Input', 'Textarea', 'Aviso', 'Nota', 'Badge', 'Button', 'PageHeader', 'PinInput', 'Money', 'CeldaMoneda', 'BarraProgreso', 'Subtabs', 'FormField']) {
     assert.ok(reexportados.includes(nombre), `el kit re-exporta ${nombre}`)
   }
+  // Select dejó de salir de la biblioteca (#28): el dropdown propio premium
+  // reemplaza al `<select>` nativo del SO y se sirve desde el repo por el barrel.
+  assert.ok(!reexportados.includes('Select'), 'Select ya no se re-exporta de la biblioteca')
+  assert.match(ui, /export \{ Select \} from '\.\/SelectCampo'/, 'el kit sirve el Select propio')
   // Solo quedan locales los pendientes de decisión de diseño (DSN): al
   // resolverse se puentean igual que el resto. `Modal`/`Drawer` se adoptaron en
   // #323 y ya salen de la biblioteca.
