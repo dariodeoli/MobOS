@@ -11,6 +11,12 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.258 — 2026-12-20
+
+- **Otros (identidad premium):** arranca el rediseño visual de MobOS. Las **listas desplegables** dejan de usar el menú gris del sistema operativo: ahora todas tienen el mismo estilo propio —redondeado, con sombra, con tilde en la opción elegida— y se manejan igual con mouse o teclado. El cambio se aplica de una sola vez en toda la app (menús de categoría, filtros, estado cosmético, etc.).
+- **Otros (identidad premium):** las **ventanas emergentes** (todas: confirmar, formularios, avisos) se ven más prolijas — más aire, título más claro, fondo levemente esmerilado y una sombra más suave que las despega del fondo.
+- **Otros (identidad premium):** las **tarjetas** (incluida la de Consulta de IMEI) quedan con bordes más finos y esquinas más suaves, para una lectura más limpia.
+
 ## v1.0.257 — 2026-12-18
 
 - **Ventas:** en el buscador del punto de venta, el estado de cada modelo ahora refleja la **mezcla real** de sus unidades disponibles. Si hay nuevos y seminuevos juntos, se ve «Nuevo 3 · Seminuevo 1» (los números suman al stock) en vez de decir «Nuevo 4» como si fueran todos nuevos. Vale para la vista Tarjetas y la Lista.
