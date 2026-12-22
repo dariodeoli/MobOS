@@ -862,9 +862,23 @@ export default function Caja() {
           </Button>
         </Card>
       ) : (
-        <Card className="space-y-4" data-testid="cierre-caja-tarjeta">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <h3 className="min-w-0 font-bold">Cerrar caja</h3>
+        <Card className="caja-cierre relative overflow-hidden" data-testid="cierre-caja-tarjeta">
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+            <div className="min-w-0">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-mute">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-ok shadow-[0_0_0_4px_rgb(var(--c-ok)/.18)]" />
+                Cerrar caja
+              </h3>
+              <p className="mt-2 text-3xl font-bold leading-none tracking-tight tabular-nums text-fore v2-numero md:text-4xl">
+                <Money value={expected} />
+              </p>
+              <p className="mt-2 text-xs text-mute">
+                Abierto {fechaHora(turno?.openedAt)} · esperado{' '}
+                <b className="text-fore">
+                  <Money value={expected} />
+                </b>
+              </p>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               {esDemo && cash?.id && (
                 <Button type="button" variant="outline" data-testid="caja-cronologia-demo" onClick={() => setCronologia(true)}>
@@ -876,18 +890,10 @@ export default function Caja() {
               </Button>
             </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-sm text-mute">
-              El cierre es guiado: contá el efectivo —total rápido o por denominación—, compará
-              con el esperado y confirmá. Los dólares se cuentan aparte; no incluyas transferencias ni tarjetas.
-            </p>
-            <p className="mt-2 text-xs text-mute">
-              Abierto {fechaHora(turno?.openedAt)} · esperado{' '}
-              <b className="text-fore">
-                <Money value={expected} />
-              </b>
-            </p>
-          </div>
+          <p className="mt-4 border-t border-ink-600/70 pt-3 text-sm text-mute">
+            El cierre es guiado: contá el efectivo —total rápido o por denominación—, compará
+            con el esperado y confirmá. Los dólares se cuentan aparte; no incluyas transferencias ni tarjetas.
+          </p>
         </Card>
       )}
       {otrosTurnos.length > 0 && (

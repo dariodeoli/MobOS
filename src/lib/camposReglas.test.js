@@ -240,13 +240,19 @@ test('el kit re-exporta la biblioteca y no reimplementa objetos (#253)', () => {
   const inicio = ui.indexOf('export {')
   const bloque = ui.slice(inicio, ui.indexOf("} from 'owncoding-ui'", inicio))
   const reexportados = [...bloque.matchAll(/([A-Za-z0-9_]+),/g)].map((m) => m[1])
-  for (const nombre of ['Input', 'Textarea', 'Aviso', 'Nota', 'Badge', 'Button', 'PageHeader', 'PinInput', 'Money', 'CeldaMoneda', 'BarraProgreso', 'Subtabs', 'FormField']) {
+  for (const nombre of ['Textarea', 'Aviso', 'Nota', 'Badge', 'Button', 'PageHeader', 'PinInput', 'Money', 'CeldaMoneda', 'BarraProgreso', 'Subtabs', 'FormField']) {
     assert.ok(reexportados.includes(nombre), `el kit re-exporta ${nombre}`)
   }
   // Select dejó de salir de la biblioteca (#28): el dropdown propio premium
   // reemplaza al `<select>` nativo del SO y se sirve desde el repo por el barrel.
   assert.ok(!reexportados.includes('Select'), 'Select ya no se re-exporta de la biblioteca')
   assert.match(ui, /export \{ Select \} from '\.\/SelectCampo'/, 'el kit sirve el Select propio')
+  // Input sigue siendo el de la biblioteca, envuelto solo para que las fechas
+  // (`type="date"`) usen el calendario propio en vez del selector del SO (#28).
+  assert.ok(!reexportados.includes('Input'), 'Input sale del envoltorio del kit')
+  assert.match(ui, /export \{ DateField, Input \} from '\.\/CampoFecha'/, 'el kit sirve el Input con fechas propias')
+  const campoFecha = readFileSync(join(RAIZ, 'components/ui/CampoFecha.jsx'), 'utf8')
+  assert.match(campoFecha, /props\.type === 'date' \? <DateField ref=\{ref\} \{\.\.\.props\} \/> : <InputBase ref=\{ref\} \{\.\.\.props\} \/>/, 'solo las fechas cambian de objeto')
   // Solo quedan locales los pendientes de decisión de diseño (DSN): al
   // resolverse se puentean igual que el resto. `Modal`/`Drawer` se adoptaron en
   // #323 y ya salen de la biblioteca.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { fechaClave, fechaClaveParaguay, presetParaguay } from '@/utils/calculos'
 import { cn } from '@/lib/utils'
+import { DateField } from '@/components/ui/CampoFecha'
 import Icon from './Icon'
 
 // Selector de período: atajos rápidos (día, semana, mes, trimestre, año) más
@@ -89,6 +90,8 @@ export default function RangoFechas({ valor, onChange, className }) {
   useEffect(() => {
     if (!abierto) return
     const fuera = (e) => {
+      // El calendario del DateField vive en un portal: no es «afuera».
+      if (e.target.closest?.('.mobos-fecha-panel')) return
       if (ref.current && !ref.current.contains(e.target)) setAbierto(false)
     }
     document.addEventListener('mousedown', fuera)
@@ -151,20 +154,20 @@ export default function RangoFechas({ valor, onChange, className }) {
               Personalizado
             </div>
             <div className="flex items-center gap-2">
-              <input
-                type="date"
+              <DateField
+                aria-label="Desde"
                 value={valor.desde}
                 max={fechaClaveParaguay()}
                 onChange={(e) => setManual('desde', e.target.value)}
-                className="h-11 w-full rounded-lg border border-ink-500 bg-paper px-2 text-sm text-fore outline-none focus:border-fono lg:h-9"
+                className="h-11 pl-2 text-[13px] lg:h-9"
               />
               <span className="text-mute">–</span>
-              <input
-                type="date"
+              <DateField
+                aria-label="Hasta"
                 value={valor.hasta}
                 max={fechaClaveParaguay()}
                 onChange={(e) => setManual('hasta', e.target.value)}
-                className="h-11 w-full rounded-lg border border-ink-500 bg-paper px-2 text-sm text-fore outline-none focus:border-fono lg:h-9"
+                className="h-11 pl-2 text-[13px] lg:h-9"
               />
             </div>
           </div>

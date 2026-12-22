@@ -5,7 +5,8 @@ import { listVentas } from '@/lib/storage'
 import { construirDemoAuditoriaMedios } from '@/lib/demoAuditoria'
 import { useSesion } from '@/lib/sesion'
 import { formatGs } from '@/utils/moneda'
-import { Aviso, Button, Card, EmptyState, Input } from '@/components/ui'
+import { cn } from '@/lib/utils'
+import { Aviso, BarraProgreso, Button, Card, EmptyState, Input } from '@/components/ui'
 
 // Control interno de cierre: cuánto entró por cada medio de pago en la sucursal
 // y el día elegidos, para contrastar contra el conteo físico al auditar.
@@ -49,27 +50,35 @@ export default function AuditoriaMedios() {
         </form>
       </div>
       {error && <Aviso tono="error" className="mt-3">{error}</Aviso>}
-      <div className="mt-4 space-y-2">
-        {methods.map(row => (
-          <article key={row.method} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-600 p-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold">{ETIQUETAS_MEDIO_PAGO[row.method] || row.method}</p>
-              <p className="text-xs text-mute">{row.count} cobro{row.count === 1 ? '' : 's'} confirmado{row.count === 1 ? '' : 's'}{row.pendingAmountPyg > 0 ? ` · ${formatGs(row.pendingAmountPyg)} pendiente` : ''}{row.refundedAmountPyg > 0 ? ` · ${formatGs(row.refundedAmountPyg)} reembolsado` : ''}</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <strong className="text-lg tabular-nums">{formatGs(row.amountPyg)}</strong>
-              <label className={`flex items-center gap-2 rounded-lg border px-2 py-1 text-xs font-semibold ${checked[row.method] ? 'border-ok/40 bg-ok/10 text-ok' : 'border-ink-500 text-mute'}`}>
-                <input type="checkbox" className="h-4 w-4 accent-ok" checked={Boolean(checked[row.method])} onChange={event => setChecked(current => ({ ...current, [row.method]: event.target.checked }))} />
-                Coincide
-              </label>
-            </div>
-          </article>
-        ))}
+      <div className="mt-4">
+        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          {methods.map(row => {
+            const coincide = Boolean(checked[row.method])
+            return (
+              <article key={row.method} className={cn('flex flex-col gap-3 rounded-2xl border p-4 transition-colors', coincide ? 'border-ok/40 bg-ok/10' : 'border-ink-600/70 bg-ink-800')}>
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-semibold">{ETIQUETAS_MEDIO_PAGO[row.method] || row.method}</p>
+                  <p className="text-xs text-mute">{row.count} cobro{row.count === 1 ? '' : 's'} confirmado{row.count === 1 ? '' : 's'}{row.pendingAmountPyg > 0 ? ` · ${formatGs(row.pendingAmountPyg)} pendiente` : ''}{row.refundedAmountPyg > 0 ? ` · ${formatGs(row.refundedAmountPyg)} reembolsado` : ''}</p>
+                </div>
+                <strong className="text-xl font-bold leading-none tracking-tight tabular-nums v2-numero">{formatGs(row.amountPyg)}</strong>
+                <label className={cn('mt-auto flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors', coincide ? 'border-ok/40 bg-ok/10 text-ok-text' : 'border-interactivo bg-ink text-fore hover:bg-ink-700')}>
+                  <input type="checkbox" className="h-4 w-4 accent-ok" checked={coincide} onChange={event => setChecked(current => ({ ...current, [row.method]: event.target.checked }))} />
+                  Coincide
+                </label>
+              </article>
+            )
+          })}
+        </div>
         {!methods.length && !busy && <EmptyState compact icon="box" title="Sin cobros confirmados para este día" description="Elegí otro día o esperá cobros confirmados para controlar el cierre." />}
         {methods.length > 0 && (
-          <p className="rounded-xl bg-fono/10 px-3 py-2 text-right text-sm">
-            Total del día: <strong className="tabular-nums">{formatGs(total.amountPyg)}</strong> · verificados {verificados}/{methods.length}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-fono/10 px-4 py-3">
+            <div className="min-w-40 flex-1">
+              <BarraProgreso valor={(verificados / methods.length) * 100} tono="ok" etiqueta="Medios verificados" className="h-1.5 bg-fono/15" />
+            </div>
+            <p className="text-sm">
+              Total del día: <strong className="text-base tabular-nums">{formatGs(total.amountPyg)}</strong> · verificados {verificados}/{methods.length}
+            </p>
+          </div>
         )}
       </div>
     </Card>

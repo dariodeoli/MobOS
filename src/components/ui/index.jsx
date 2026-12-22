@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Input, TAMANOS_CAMPO } from 'owncoding-ui'
+import { Input as InputBase, TAMANOS_CAMPO } from 'owncoding-ui'
 // Los helpers de dinero salen del módulo del repo, no de la biblioteca: desde
 // la migración bigint de §9 (#278) los topes reales son 10B general / 99B
 // ventas y la biblioteca todavía acota al techo de 32 bits.
@@ -19,6 +19,11 @@ import { cn } from '@/lib/utils'
 // Dropdown propio premium: reemplaza al `<select>` nativo del SO en toda la app
 // (#28). Mismo nombre y API, así los 239 consumidores del barrel no cambian.
 export { Select } from './SelectCampo'
+
+// Campo de fecha propio: todo `<Input type="date">` deja el selector nativo del
+// SO y usa el calendario de MobOS (DD/MM/AAAA, mismo valor `AAAA-MM-DD`). El
+// resto de los tipos sigue siendo el `Input` de la biblioteca, sin cambios.
+export { DateField, Input } from './CampoFecha'
 
 // ── Kit compartido (#253) ───────────────────────────────────────────
 // La mayoría de los objetos vive en `owncoding-ui` y acá se re-exporta para
@@ -46,7 +51,6 @@ export {
   FormActions,
   FormField,
   IconAction,
-  Input,
   Label,
   MenuDesplegable,
   Modal,
@@ -102,7 +106,7 @@ export function MoneyInput({ currency = 'PYG', symbol, decimalesFijos = true, va
       <span className={cn('pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 font-medium text-mute', prefijoLargo ? 'left-2 text-[9px]' : 'left-2.5 text-[10px]')}>
         {prefix}
       </span>
-      <Input
+      <InputBase
         {...props}
         aria-invalid={excede || undefined}
         title={excede ? `El monto supera el máximo permitido (${limite.toLocaleString('es-PY')})` : props.title}

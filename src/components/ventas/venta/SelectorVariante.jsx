@@ -59,9 +59,9 @@ export default function SelectorVariante({ abierto, familia, onElegir, onClose, 
                 ref={node => { opcionesRef.current[index] = node }}
                 disabled={Boolean(producto.__agregando)}
                 onClick={() => onElegir?.(producto)}
-                className="flex items-center gap-3 rounded-xl border border-ink-600 p-3 text-left transition hover:border-fono focus-visible:outline focus-visible:outline-fono"
+                className="group flex items-center gap-3 rounded-2xl border border-ink-600/70 bg-ink-800 p-3.5 text-left transition hover:border-fono hover:bg-fono/5 focus-visible:border-fono focus-visible:outline focus-visible:outline-2 focus-visible:outline-fono disabled:opacity-50"
               >
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-fono/10 text-fono-light">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-fono/10 text-fono-light">
                   <Icon name="phone" className="h-5 w-5" />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -69,9 +69,13 @@ export default function SelectorVariante({ abierto, familia, onElegir, onClose, 
                     {variante || producto.nombre || familia?.base}
                   </strong>
                   <span className={`block truncate ${CELDA_DATO}`}>{producto.sku || 'Sin SKU'}</span>
-                  <PrecioStockProducto productos={[producto]} precios={precios} cargando={preciosCargando} sucursal={sucursal} sucursales={sucursales} compacto />
+                  <span className="mt-1 block [&>span]:flex-col [&>span]:items-start [&>span]:gap-y-0.5 [&_[data-testid=pos-precio-aplicable]_b]:text-base [&_[data-testid=pos-precio-aplicable]_b]:font-bold [&_[data-testid=pos-precio-aplicable]_b]:tracking-tight [&_[data-testid=pos-precio-aplicable]_b]:whitespace-nowrap">
+                    <PrecioStockProducto productos={[producto]} precios={precios} cargando={preciosCargando} sucursal={sucursal} sucursales={sucursales} compacto />
+                  </span>
                 </span>
-                <Icon name="plus" className="h-4 w-4 shrink-0 text-fono-light" />
+                <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-fono/10 text-fono-light transition group-hover:bg-fono group-hover:text-onbrand">
+                  <Icon name="plus" className="h-4 w-4" />
+                </span>
               </button>
             )
           })}

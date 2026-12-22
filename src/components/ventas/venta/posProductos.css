@@ -453,3 +453,46 @@ html.dark .pos-f2 .pos-prod .pos-tile {
   .pos-f2 .pos-prod .pos-prod-cuenta { display: none; }
   .pos-f2 .pos-prod .pos-prod-filtros { gap: var(--ds-space-2); }
 }
+
+/* ── Pase premium (#28) ────────────────────────────────────────────────
+   Mosaico con radio de tarjeta, elevación al pasar el mouse y la mezcla de
+   condición como pastillas en una línea (antes un renglón que se partía en
+   tres). No cambia el alto de la banda de foto ni los datos. */
+.pos-f2 .pos-prod .pos-tile {
+  border-radius: 14px;
+  transition: border-color var(--ds-fast) var(--pp-ease), box-shadow var(--ds-fast) var(--pp-ease), transform var(--ds-fast) var(--pp-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pos-f2 .pos-prod .pos-tile:hover:not(:disabled) { transform: translateY(-1px); }
+}
+.pos-f2 .pos-prod .pos-tile:active:not(:disabled) { transform: scale(0.985); }
+.pos-f2 .pos-prod .pos-tile-foto {
+  border-radius: 10px;
+  background: linear-gradient(160deg, rgb(var(--ds-surface-subtle)), rgb(var(--ds-surface-hover) / 0.7));
+}
+.pos-f2 .pos-prod .pos-tile-mezcla {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+}
+.pos-f2 .pos-prod .pos-tile-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--ds-surface-hover));
+  color: rgb(var(--ds-text-muted));
+  font-size: var(--ds-text-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pos-f2 .pos-prod .pos-tile-chip b {
+  font-weight: var(--ds-weight-semibold);
+  color: rgb(var(--ds-text));
+}
+@media (prefers-reduced-motion: reduce) {
+  .pos-f2 .pos-prod .pos-tile:hover:not(:disabled),
+  .pos-f2 .pos-prod .pos-tile:active:not(:disabled) { transform: none; }
+}

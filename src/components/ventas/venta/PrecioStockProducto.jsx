@@ -2,6 +2,8 @@ import { gs } from '@/utils/calculos'
 import { cn } from '@/lib/utils'
 
 const CONDICION = { NEW: 'Nuevo', USED: 'Seminuevo', REFURBISHED: 'Reacondicionado' }
+// Rótulo corto para las pastillas del mosaico: la mezcla entra en una línea.
+const CONDICION_CORTA = { NEW: 'Nuevo', USED: 'Semi', REFURBISHED: 'Reac.' }
 
 function amount(info) {
   const value = info?.currency === 'USD' ? info.unitPriceUsd : info?.unitPricePygFallback ?? info?.unitPricePyg
@@ -85,8 +87,19 @@ export default function PrecioStockProducto({ productos = [], precios = {}, carg
               </span>
             ))}
           </span>
-          {textoCondicion && <span data-testid="pos-stock-condicion" className="pos-tile-condicion tabular-nums">{condicionCallada}</span>}
+          {textoCondicion && condiciones.length === 1 && <span data-testid="pos-stock-condicion" className="pos-tile-condicion tabular-nums">{condicionCallada}</span>}
         </span>
+        {condiciones.length > 1 && (
+          <span data-testid="pos-stock-condicion" className="pos-tile-mezcla">
+            {condiciones.map(clave => (
+              <span key={clave} className="pos-tile-chip tabular-nums" data-condicion={clave} title={`${CONDICION[clave] || clave} ${porCondicion.get(clave)}`}>
+                <span aria-hidden="true">{CONDICION_CORTA[clave] || clave}</span>
+                <span className="sr-only">{CONDICION[clave] || clave}</span>
+                <b>{porCondicion.get(clave)}</b>
+              </span>
+            ))}
+          </span>
+        )}
       </span>
     )
   }
