@@ -11,6 +11,12 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.259 — 2026-12-22
+
+- **Otros (identidad premium):** las **fechas** dejan de usar el selector gris del sistema operativo. En toda la app se eligen con un calendario propio y se escriben y se leen siempre como DD/MM/AAAA, con accesos «Hoy» y «Borrar»; también se pueden tipear directo.
+- **Finanzas (Caja):** «Cerrar caja» muestra el saldo esperado en grande, con las acciones al lado. Las **entradas por medio de pago** pasan a tarjetas ordenadas en grilla: cada una se marca en verde cuando coincide y una barra muestra cuántas van verificadas.
+- **Ventas:** en el punto de venta, la mezcla de estado de cada modelo (nuevo, seminuevo, reacondicionado) se ve en pastillas de una sola línea, y la ventana para **elegir la variante** destaca mejor el precio de cada opción.
+
 ## v1.0.258 — 2026-12-20
 
 - **Otros (identidad premium):** arranca el rediseño visual de MobOS. Las **listas desplegables** dejan de usar el menú gris del sistema operativo: ahora todas tienen el mismo estilo propio —redondeado, con sombra, con tilde en la opción elegida— y se manejan igual con mouse o teclado. El cambio se aplica de una sola vez en toda la app (menús de categoría, filtros, estado cosmético, etc.).
