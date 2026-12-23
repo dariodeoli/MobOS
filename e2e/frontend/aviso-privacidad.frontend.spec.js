@@ -51,19 +51,19 @@ for (const [ancho, alto] of [
 }
 
 for (const ancho of [390, 1440]) {
-  test(`aviso: el enlace de Owncoding puede quedar libre al final (${ancho}px)`, async ({
+  test(`aviso: el enlace de WEEM puede quedar libre al final (${ancho}px)`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: ancho, height: ancho === 390 ? 844 : 900 })
     await preparar(page)
     await page.goto('/landing-preview', { waitUntil: 'domcontentloaded' })
     const aviso = page.getByTestId('aviso-metricas')
-    const owncoding = page.getByRole('link', { name: /Desarrollado por Owncoding/ })
+    const credito = page.getByRole('link', { name: /Desarrollado por WEEM/ })
     await expect(aviso).toBeVisible()
-    await owncoding.waitFor({ state: 'visible' })
+    await credito.waitFor({ state: 'visible' })
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
     const avisoBox = await aviso.boundingBox()
-    const linkBox = await owncoding.boundingBox()
+    const linkBox = await credito.boundingBox()
     expect(linkBox.y + linkBox.height).toBeLessThanOrEqual(avisoBox.y + 1)
   })
 }

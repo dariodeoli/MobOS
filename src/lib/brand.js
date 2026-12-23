@@ -6,7 +6,7 @@ export const APP_TAGLINE = import.meta.env?.VITE_APP_TAGLINE || 'Gestión móvil
 // Cada actualización publicada incrementa el último punto: 1.0.2, 1.0.3...
 // Los pies visibles de la app leen esta constante central.
 export const APP_VERSION = import.meta.env?.VITE_APP_VERSION || `v${release.version}`
-export const APP_CREDIT = import.meta.env?.VITE_APP_CREDIT || 'Desarrollado por Owncoding'
-export const APP_CREDIT_URL = import.meta.env?.VITE_APP_CREDIT_URL || 'https://owncoding.dev/'
+export const APP_CREDIT = import.meta.env?.VITE_APP_CREDIT || 'Desarrollado por WEEM'
+export const APP_CREDIT_URL = import.meta.env?.VITE_APP_CREDIT_URL || 'https://weem.com.py/'
 export const LEGACY_APP_NAME = 'MobOS'
 import release from '../../version.json' with { type: 'json' }
