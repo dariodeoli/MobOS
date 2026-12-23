@@ -11,6 +11,10 @@ cada integración, y todo handover/cierre de issue incluye un bloque
 
 ---
 
+## v1.0.260 — 2026-12-23
+
+- **Pedidos:** en el detalle del pedido, las tarjetas del costado (Notas, Cliente, Entrega, Datos de facturación) recuperan el aire en los bordes: el contenido ya no queda pegado al borde y las tarjetas se separan mejor entre sí.
+
 ## v1.0.259 — 2026-12-22
 
 - **Otros (identidad premium):** las **fechas** dejan de usar el selector gris del sistema operativo. En toda la app se eligen con un calendario propio y se escriben y se leen siempre como DD/MM/AAAA, con accesos «Hoy» y «Borrar»; también se pueden tipear directo.

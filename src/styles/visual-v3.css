@@ -132,6 +132,15 @@ html.dark .v3-portal {
   background-color: rgb(var(--c-ink));
   box-shadow: var(--v3-elev-1);
 }
+/* Lateral del detalle de pedido: ventasF3 lo pensó como secciones planas
+   (padding lateral de 4px); acá vuelven a ser tarjetas, así que recuperan el
+   aire de tarjeta en los costados y abajo. */
+@media (min-width: 1024px) {
+  .shell-nav-v2.shell-nav-v2 .ventas-f3 .ventas-f3-page-side { gap: 16px; }
+  .shell-nav-v2.shell-nav-v2 .ventas-f3 .ventas-f3-page-side > .ventas-f3-detail-section {
+    padding: 6px 14px 16px;
+  }
+}
 /* Caja dentro de caja: la interior se aplana a un relleno tonal. Los
    bloques del POS viven dentro del panel de venta: quedan planos (sin
    sombra) y solo pierden la línea dura. */
